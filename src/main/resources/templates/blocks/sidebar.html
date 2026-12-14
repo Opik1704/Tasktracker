@@ -3,9 +3,10 @@
         <nav>
             <ul>
                 <li><a href="/user-tasks" data-page="my-tasks">Мои задачи</a></li>
-                <li><a href="/all-tasks" data-page="all-tasks">Все задачи(тупа список)</a></li>
-                <li><a href="my-projects" data-page="my-projects">Мои проекты(при нажатии на проект будет кабан доска для проекта конкретного)</a></li>
+                <li><a th:href="@{/all-tasks}" data-page="all-tasks">Все задачи</a></li>
+                <li><a th:href="@{/teams}" data-page="teams">Мои команды</a></li>
                 <li><a href="/favorites" data-page="favorites">  Избранное</a></li>
+                <li><a th:href="@{/trash}" data-page="trash">Корзина</a></li>
                 <li><a href="/audit" data-page="audit">История действий</a></li>
                 <li><a href="/analytics" data-page="analytics">Аналитика</a></li>
                 <li th:if="${#authorization.expression('hasRole(''ADMIN'')')}">

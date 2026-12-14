@@ -105,6 +105,28 @@ class TaskAnalyticsTest {
     }
 
     @Test
+    void getAnalytics_comparesCreationAndCompletionInMatchingPeriods() {
+        LocalDateTime start = LocalDateTime.of(2026, 11, 11, 0, 0);
+        LocalDateTime end = start.plusDays(10);
+        Task createdEarlier = task("Создана ранее", Task.TaskStatus.COMPLETED, null, start.minusDays(15));
+        createdEarlier.setCompletedAt(start);
+        Task completedEarlier = task("Завершена ранее", Task.TaskStatus.COMPLETED, null, start.minusDays(5));
+        completedEarlier.setCompletedAt(start.minusDays(1));
+        task("В текущем периоде", Task.TaskStatus.NEW, null, start.plusDays(1));
+        Task atEnd = task("За пределами периода", Task.TaskStatus.COMPLETED, null, end);
+        atEnd.setCompletedAt(end);
+
+        TaskAnalyticsDto dto = taskService.getAnalytics(ownerId, start, end);
+
+        assertEquals(4, dto.getTotalTasks());
+        assertEquals(3, dto.getCompletedTasks());
+        assertEquals(1, dto.getCurrentPeriodCreated());
+        assertEquals(1, dto.getCurrentPeriodCompleted());
+        assertEquals(1, dto.getPreviousPeriodCreated());
+        assertEquals(1, dto.getPreviousPeriodCompleted());
+    }
+
+    @Test
     void getAnalytics_previousPeriodCounts() {
         // Предыдущий период для [now-10, now): [now-20, now-10)
         task("Old", Task.TaskStatus.NEW, null, LocalDateTime.now().minusDays(15));

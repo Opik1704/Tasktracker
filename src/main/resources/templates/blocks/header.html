@@ -1,5 +1,5 @@
 <div th:fragment="header" xmlns:th="http://www.thymeleaf.org">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+    <link rel="stylesheet" th:href="@{/css/vendor/bootstrap-icons/1.11.3/bootstrap-icons.min.css}">
     <div>
         <nav class="horizontal-nav">
             <div class = "logo">
@@ -31,18 +31,20 @@
 
                         <li><hr class="dropdown-divider"></li>
                         <li>
-                            <a th:href="@{/notifications/mark-all-read}" class="dropdown-item text-center">Прочитать всё</a>
+                            <a th:href="@{/notifications}" class="dropdown-item text-center">Все уведомления</a>
+                        </li>
+                        <li th:if="${notificationsCount != null and notificationsCount > 0}">
+                            <form th:action="@{/notifications/mark-all-read}" method="post">
+                                <button type="submit" class="dropdown-item text-center">Отметить все прочитанными</button>
+                            </form>
                         </li>
                     </ul>
                 </li>
-                <li><a href="#"> + (новая задача проект)</a></li>
                 <div class="user-profile-header" style="display: flex; align-items: center; gap: 10px;">
                     <a th:href="@{/profile}">
-                        <img th:if="${userAvatar != null}"
-                             th:src="@{'/uploads/avatars/' + ${userAvatar}}"
-                             class="avatar-circle">
+                        <img th:if="${hasAvatar}" th:src="@{/profile/avatar}" alt="Аватар" class="avatar-circle">
 
-                        <i th:unless="${userAvatar != null}"
+                        <i th:unless="${hasAvatar}"
                            class="bi bi-person-circle"
                            style="font-size: 2rem; color: white;"></i>
                     </a>

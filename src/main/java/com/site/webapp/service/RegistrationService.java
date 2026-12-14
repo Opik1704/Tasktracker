@@ -15,12 +15,15 @@ import com.site.webapp.security.SecurityRoles;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
@@ -89,32 +92,29 @@ public class RegistrationService {
     @Transactional
     public User registerOAuth2User(OAuth2User oAuth2User, String provider){
         String email = oAuth2User.getAttribute("email");
-
-        if (email == null || email.isBlank()) {
-            log.error("Ошибка авторизации через OAuth2 ({}): провайдер не предоставил email", provider);
-            throw new IllegalArgumentException("OAuth2 provider did not return an email");
+        String subject = oAuth2User.getAttribute("sub");
+        if (!"google".equals(provider) || subject == null || subject.isBlank() || subject.length() > 255
+                || email == null || email.isBlank() || email.length() > 255
+                || !Boolean.TRUE.equals(oAuth2User.getAttribute("email_verified"))) {
+            throw new OAuth2AuthenticationException(new OAuth2Error("unverified_google_account"));
         }
+        email = email.strip().toLowerCase(Locale.ROOT);
 
-        log.debug("Обработка OAuth2 входа/регистрации через {} для email: {}", provider, email);
-
-        Optional<User> existingUser = userRepository.findByEmail(email);
-
+        Optional<User> existingUser = userRepository.findByGoogleSubject(subject);
         if (existingUser.isPresent()) {
-            User user = existingUser.get();
-            log.info("Пользователь ID {} ({}) успешно авторизован через OAuth2 ({})", user.getId(), email, provider);
-            return user;
+            return existingUser.get();
         }
 
-        // Пользователь скрыт @SQLRestriction (deleted = true) — повторная регистрация запрещена
-        if (userRepository.findByEmailIncludingDeleted(email).isPresent()) {
-            log.warn("Попытка повторного входа через OAuth2 ({}) удалённым пользователем с email {}", provider, email);
-            throw new UserAlreadyExistsException("Аккаунт с email " + email + " был удалён. Обратитесь к администратору.");
+        if (userRepository.existsGoogleSubjectIncludingDeleted(subject)
+                || userRepository.findByEmailIncludingDeleted(email).isPresent()) {
+            throw new UserAlreadyExistsException("Этот аккаунт уже зарегистрирован. Используйте исходный способ входа.");
         }
 
         User user = new User();
         user.setEmail(email);
-        user.setFirstName(oAuth2User.getAttribute("given_name"));
-        user.setLastName(oAuth2User.getAttribute("family_name"));
+        user.setGoogleSubject(subject);
+        user.setFirstName(googleName(oAuth2User.getAttribute("given_name"), "Google"));
+        user.setLastName(googleName(oAuth2User.getAttribute("family_name"), "Пользователь"));
 
         user.setPassword(passwordEncoder.encode(UUID.randomUUID().toString()));
 
@@ -127,25 +127,25 @@ public class RegistrationService {
         return savedUser;
     }
 
+    private String googleName(String value, String fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        String name = value.strip();
+        return name.length() >= 2 && name.length() <= 50 ? name : fallback;
+    }
+
+
+    @Transactional(readOnly = true)
+    public boolean isInviteUsable(String token) {
+        return inviteTokenRepository.findByToken(token).filter(InviteToken::isValid).isPresent();
+    }
 
     @Transactional
     public User registerByInviteToken(String tokenValue, AcceptInviteDto registrationDto) {
-
-        InviteToken invite = inviteTokenRepository.findByToken(tokenValue)
-                .orElseThrow(() -> {
-                    log.warn("Попытка регистрации по несуществующему токену: {}", tokenValue);
-                    return new InvalidInviteTokenException("Недействительный или истекший токен");
-                });
-
-        if (invite.isUsed()) {
-            log.warn("Попытка повторного использования токена {} для email {}", tokenValue, invite.getEmail());
-            throw new InvalidInviteTokenException("Токен приглашения уже был использован");
-        }
-
-        if (invite.isExpired()) {
-            log.warn("Попытка использования просроченного токена {} (истек {})", tokenValue, invite.getExpiresAt());
-            throw new InvalidInviteTokenException("Срок действия токена приглашения истек");
-        }
+        InviteToken invite = inviteTokenRepository.findByTokenForUpdate(tokenValue)
+                .filter(InviteToken::isValid)
+                .orElseThrow(() -> new InvalidInviteTokenException("Приглашение недействительно или уже использовано"));
 
         if (userRepository.existsByEmail(invite.getEmail())) {
             log.warn("Попытка регистрации по инвайту на уже существующий email: {}", invite.getEmail());

@@ -3,6 +3,7 @@ package com.site.webapp.service;
 
 import com.site.webapp.events.AvatarDeletedEvent;
 import com.site.webapp.events.UserArchivedEvent;
+import com.site.webapp.events.UserRolesChangedEvent;
 import com.site.webapp.exception.security.InvalidPasswordException;
 import com.site.webapp.exception.user.SelfDeleteException;
 import com.site.webapp.exception.user.UserNotFoundException;
@@ -75,7 +76,6 @@ public class UserService implements UserDetailsService {
     @Override
     @NonNull
     @Transactional(readOnly = true)
-    @Cacheable(value = "users", key = "#email", unless = "#result == null")
     public UserDetails loadUserByUsername(@NonNull String email) throws UsernameNotFoundException{
         log.info("Попытка входа пользователя с email: {}", email);
 
@@ -121,8 +121,7 @@ public class UserService implements UserDetailsService {
 
     public long getActiveTaskCount(Long artistId) {
         if (artistId == null) return 0;
-        LocalDateTime limitDate = LocalDateTime.now().plusDays(14);
-        return taskRepository.countByArtistIdAndStatusNot(artistId, Task.TaskStatus.COMPLETED);
+        return taskRepository.countByArtistIdAndStatusNotIn(artistId, Task.TaskStatus.INACTIVE);
     }
 
     @Transactional
@@ -188,7 +187,10 @@ public class UserService implements UserDetailsService {
         }
         log.debug("Пользователь {}: роли изменены с {} на {}", user.getEmail(), user.getRoles(), newRoles);
 
-        user.setRoles(newRoles);
+        if (!newRoles.equals(user.getRoles())) {
+            user.setRoles(newRoles);
+            eventPublisher.publishEvent(new UserRolesChangedEvent(user.getEmail()));
+        }
 
         log.info("Роли пользователя ID {} обновлены", userId);
     }

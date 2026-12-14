@@ -9,6 +9,7 @@ import org.hibernate.annotations.SQLRestriction;
 import org.springframework.security.core.userdetails.UserDetails;
 import jakarta.validation.constraints.Size;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 import java.util.Collection;
 import java.util.HashSet;
@@ -41,6 +42,9 @@ public class User implements UserDetails {
     @Email(message = "Введите корректный email")
     @Column(unique = true, nullable = false)
     private String email;
+
+    @Column(name = "google_subject", unique = true)
+    private String googleSubject;
 
     @Size(min=4, message = "Пароль должен содержать не менее 4 символов")
     @Column(nullable = false)
@@ -100,6 +104,14 @@ public class User implements UserDetails {
 
     public Long getId() {
         return id;
+    }
+
+    public String getGoogleSubject() {
+        return googleSubject;
+    }
+
+    public void setGoogleSubject(String googleSubject) {
+        this.googleSubject = googleSubject;
     }
     public void setId(Long id) {
         this.id = id;
@@ -197,7 +209,14 @@ public class User implements UserDetails {
     @Override
     @Nonnull
     public Collection<? extends GrantedAuthority> getAuthorities() {
-        return getRoles();
+        Set<SimpleGrantedAuthority> authorities = new HashSet<>();
+        for (Role role : roles) {
+            authorities.add(new SimpleGrantedAuthority(role.getAuthority()));
+            for (Permission permission : role.getPermissions()) {
+                authorities.add(new SimpleGrantedAuthority(permission.getAuthority()));
+            }
+        }
+        return Set.copyOf(authorities);
     }
     @Override
     @Nonnull

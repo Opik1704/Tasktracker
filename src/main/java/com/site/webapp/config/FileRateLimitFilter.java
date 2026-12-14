@@ -13,6 +13,7 @@ import jakarta.servlet.FilterChain;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
@@ -37,17 +38,21 @@ public class FileRateLimitFilter extends OncePerRequestFilter{
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String path = request.getRequestURI();
+        String path = request.getRequestURI().substring(request.getContextPath().length());
         String method = request.getMethod();
 
         boolean isFileEndpoint = path.contains("/avatar")
                 || path.contains("/attachment")
                 || path.contains("/files");
+        String contentType = request.getContentType();
+        boolean isTaskUpload = (path.equals("/all-tasks") || path.equals("/all-tasks/update"))
+                && contentType != null && MediaType.MULTIPART_FORM_DATA_VALUE.equalsIgnoreCase(
+                        contentType.split(";", 2)[0].trim());
 
         boolean isWriteOperation = "POST".equalsIgnoreCase(method)
                 || "PUT".equalsIgnoreCase(method)
                 || "DELETE".equalsIgnoreCase(method);
-        return !(isFileEndpoint && isWriteOperation);
+        return !((isFileEndpoint || isTaskUpload) && isWriteOperation);
     }
 
     @Override

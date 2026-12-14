@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ru" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="referrer" content="no-referrer">
+    <title>Регистрация по приглашению</title>
+    <link rel="stylesheet" th:href="@{/css/vendor/bootstrap/5.3.0/bootstrap.min.css}">
+</head>
+<body>
+<main class="container py-4">
+    <h1>Регистрация по приглашению</h1>
+    <p th:if="${invalidInvite}" class="alert alert-warning">Приглашение недействительно или уже использовано.</p>
+    <form th:unless="${invalidInvite}" th:action="@{/registration/invite-token}" th:object="${inviteForm}" method="post">
+        <input type="hidden" th:field="*{token}">
+        <label for="firstName">Имя</label>
+        <input id="firstName" class="form-control mb-2" th:field="*{firstName}" autocomplete="given-name" required>
+        <p th:errors="*{firstName}" class="text-danger"></p>
+        <label for="lastName">Фамилия</label>
+        <input id="lastName" class="form-control mb-2" th:field="*{lastName}" autocomplete="family-name" required>
+        <p th:errors="*{lastName}" class="text-danger"></p>
+        <label for="password">Пароль</label>
+        <input id="password" class="form-control mb-2" name="password" type="password" autocomplete="new-password" required>
+        <p th:errors="*{password}" class="text-danger"></p>
+        <label for="confirmPassword">Повторите пароль</label>
+        <input id="confirmPassword" class="form-control mb-2" name="confirmPassword" type="password"
+               autocomplete="new-password" required>
+        <p th:errors="*{confirmPassword}" class="text-danger"></p>
+        <button type="submit" class="btn btn-primary">Создать аккаунт</button>
+    </form>
+    <a class="d-inline-block mt-3" th:href="@{/authorization}">Войти</a>
+</main>
+</body>
+</html>

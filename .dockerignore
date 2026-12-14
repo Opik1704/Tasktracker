@@ -1,0 +1,11 @@
+**
+!.mvn/
+!.mvn/**
+!mvnw
+!pom.xml
+!src/
+!src/**
+**/.env
+**/*.env
+**/application-secret.properties
+**/secrets.yaml

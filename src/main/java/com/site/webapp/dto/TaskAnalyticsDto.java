@@ -15,6 +15,8 @@ public class TaskAnalyticsDto {
     private long overdueTasks;
     private double completionPercentage;
 
+    private long currentPeriodCreated;
+    private long currentPeriodCompleted;
     private long previousPeriodCreated;
     private long previousPeriodCompleted;
 
@@ -61,6 +63,22 @@ public class TaskAnalyticsDto {
 
     public void setCompletionPercentage(double completionPercentage) {
         this.completionPercentage = completionPercentage;
+    }
+
+    public long getCurrentPeriodCreated() {
+        return currentPeriodCreated;
+    }
+
+    public void setCurrentPeriodCreated(long currentPeriodCreated) {
+        this.currentPeriodCreated = currentPeriodCreated;
+    }
+
+    public long getCurrentPeriodCompleted() {
+        return currentPeriodCompleted;
+    }
+
+    public void setCurrentPeriodCompleted(long currentPeriodCompleted) {
+        this.currentPeriodCompleted = currentPeriodCompleted;
     }
 
     public long getPreviousPeriodCreated() {

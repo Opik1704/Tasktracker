@@ -13,16 +13,11 @@ public class MockEmailService implements EmailService {
 
     @Override
     public void sendEmail(String to, String subject, String body) {
-        log.info("[ EMAIL] Заглушка отправки письма.");
-        log.info("   Кому: {}", to);
-        log.info("   Тема: {}", subject);
-        log.info("   Текст: {}", body);
+        log.info("Заглушка отправки письма вызвана");
     }
 
     @Override
     public void sendInvite(String to, String inviteUrl) {
-        log.info("[ EMAIL] Заглушка отправки инвайта.");
-        log.info("   Кому: {}", to);
-        log.info("   Ссылка: {}", inviteUrl);
+        log.info("Заглушка отправки приглашения вызвана");
     }
 }

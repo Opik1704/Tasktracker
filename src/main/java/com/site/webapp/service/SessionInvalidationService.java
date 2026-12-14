@@ -1,5 +1,6 @@
 package com.site.webapp.service;
 
+import com.site.webapp.events.UserRolesChangedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -8,6 +9,8 @@ import org.springframework.session.Session;
 import org.springframework.session.jdbc.JdbcIndexedSessionRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.util.Map;
 
@@ -31,6 +34,12 @@ public class SessionInvalidationService {
 
     public SessionInvalidationService(ObjectProvider<JdbcIndexedSessionRepository> sessionRepositoryProvider) {
         this.sessionRepositoryProvider = sessionRepositoryProvider;
+    }
+
+    @TransactionalEventListener
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void invalidateSessionsAfterRoleChange(UserRolesChangedEvent event) {
+        invalidateSessionsByPrincipal(event.email());
     }
 
     /**

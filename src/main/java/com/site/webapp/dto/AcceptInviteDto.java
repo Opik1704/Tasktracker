@@ -18,11 +18,11 @@ public class AcceptInviteDto{
         String token;
 
         @NotBlank(message = "Имя обязательно")
-        @Size(min = 1,max = 50,message = "Имя должно содержать от 1 до 50 символов")
+        @Size(min = 2,max = 50,message = "Имя должно содержать от 2 до 50 символов")
         String firstName;
 
         @NotBlank(message = "Фамилия обязательна")
-        @Size(min = 1,max= 50,message = "Фамилия должна содержать от 1 до 50 символов" )
+        @Size(min = 2,max= 50,message = "Фамилия должна содержать от 2 до 50 символов" )
         String lastName;
 
         @NotBlank(message = "Пароль обязателен")

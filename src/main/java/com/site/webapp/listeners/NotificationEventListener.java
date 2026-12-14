@@ -90,8 +90,6 @@ public class NotificationEventListener {
     public void handleTaskDeletedEvent(TaskDeletedEvent event){
         log.debug("Task deleted event received: {}", event);
 
-        notificationService.deleteAllByTaskId(event.taskId());
-
         if (event.artistId() != null){
             String msg = event.deleterEmail() + " удалил задачу '" + event.taskTitle() + "', которая была назначена вам";
             notificationService.createNotification(event.artistId(), msg);

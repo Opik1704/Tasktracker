@@ -2,13 +2,15 @@ package com.site.webapp.service;
 
 import com.site.webapp.dto.TaskStatisticsDto;
 import com.site.webapp.dto.TaskAnalyticsDto;
+import com.site.webapp.dto.TaskCreateDto;
 import com.site.webapp.dto.DailyCompletionDto;
 import com.site.webapp.events.TaskCreatedEvent;
 import com.site.webapp.events.TaskDeletedEvent;
 import com.site.webapp.events.TaskUpdatedEvent;
+import com.site.webapp.exception.base.BusinessRuleViolationException;
 import com.site.webapp.exception.tag.TagNotFoundException;
 import com.site.webapp.models.User;
-import jakarta.validation.ConstraintViolationException;
+import com.site.webapp.exception.task.InvalidTaskDeadlineException;
 import com.site.webapp.exception.security.UnauthorizedAccessException;
 import com.site.webapp.exception.task.TaskNotFoundException;
 import com.site.webapp.models.Task;
@@ -19,14 +21,14 @@ import com.site.webapp.repo.UserRepository;
 import com.site.webapp.security.CustomUserDetails;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Sort;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.time.DayOfWeek;
 import java.time.LocalDateTime;
@@ -45,38 +47,67 @@ public class TaskService {
     private final TaskAttachmentService taskAttachmentService;
     private final ApplicationEventPublisher eventPublisher;
     private final AuditLogService auditLogService;
+    private final TaskAccessService taskAccessService;
+    private final NotificationService notificationService;
 
     public TaskService(TaskRepository taskRepository,
                        UserRepository userRepository,
                        TagRepository tagRepository,
                        TaskAttachmentService taskAttachmentService,
                        ApplicationEventPublisher eventPublisher,
-                       AuditLogService auditLogService) {
+                       AuditLogService auditLogService,
+                       TaskAccessService taskAccessService,
+                       NotificationService notificationService) {
         this.taskRepository = taskRepository;
         this.userRepository = userRepository;
         this.tagRepository = tagRepository;
         this.taskAttachmentService = taskAttachmentService;
         this.eventPublisher = eventPublisher;
         this.auditLogService = auditLogService;
+        this.taskAccessService = taskAccessService;
+        this.notificationService = notificationService;
     }
 
 
     @Transactional
-    @CacheEvict(value = "artistTasks", allEntries = true)
-    public Task createTask(Task task, CustomUserDetails userDetails) {
+    public Task createTask(TaskCreateDto taskForm, CustomUserDetails userDetails) {
+        return createTask(taskForm.getTitle(), taskForm.getPriority(), taskForm.getArtistId(),
+                taskForm.getDeadline(), taskForm.getComment(), taskForm.getTeamId(), userDetails);
+    }
 
-        task.setStatus(Task.TaskStatus.NEW);
-        task.setOwnerId(userDetails.getId());
+    @Transactional
+    public Task createTaskWithAttachments(TaskCreateDto taskForm, List<MultipartFile> files,
+                                          CustomUserDetails actor) {
+        Task task = createTask(taskForm, actor);
+        taskAttachmentService.uploadAttachments(files, task.getId(), actor);
+        return task;
+    }
 
-        if (task.getCreatedAt() == null) {
-            task.setCreatedAt(LocalDateTime.now());
+    @Transactional
+    public Task createTask(Task source, CustomUserDetails userDetails) {
+        return createTask(source.getTitle(), source.getPriority(), source.getArtistId(),
+                source.getDeadline(), source.getComment(), null, userDetails);
+    }
+
+    private Task createTask(String title, Task.Priority priority, Long artistId, LocalDateTime deadline,
+                            String comment, Long teamId, CustomUserDetails userDetails) {
+        if (teamId != null) {
+            taskAccessService.requireTeamMember(teamId, userDetails);
+            validateTeamAssignee(teamId, artistId);
+        }
+        if (deadline != null && deadline.isBefore(LocalDateTime.now())) {
+            throw new InvalidTaskDeadlineException();
         }
 
-        if (task.getDeadline() != null && task.getDeadline().isBefore(LocalDateTime.now())) {
-            throw new ConstraintViolationException("Дедлайн не может быть в прошлом", java.util.Collections.emptySet());
-        }
+        Task newTask = Task.builder(title, priority, userDetails.getId())
+                .status(Task.TaskStatus.NEW)
+                .teamId(teamId)
+                .artistId(artistId)
+                .deadline(deadline)
+                .comment(comment)
+                .build();
+        Task task = taskRepository.save(newTask);
 
-        taskRepository.save(task);
         eventPublisher.publishEvent(new TaskCreatedEvent(
                 task.getId(),
                 task.getTitle(),
@@ -97,45 +128,48 @@ public class TaskService {
 
 
     @Transactional(readOnly = true)
-    public List<Task> getAllTasks(String sort, String search) {
+    public List<Task> getAllTasks(String sort, String search, CustomUserDetails actor) {
         log.debug("Запрос списка всех задач. Фильтр: '{}', Сортировка: '{}'", search, sort);
         if (search != null && !search.trim().isEmpty()) {
-            return taskRepository.findByTitleContainingIgnoreCaseOrCommentContainingIgnoreCase(
-                    search.trim(), search.trim());
+            return taskAccessService.readableTasks(taskRepository.findByTitleContainingIgnoreCaseOrCommentContainingIgnoreCase(
+                    search.trim(), search.trim()), actor);
         }
-        return getSortedTasks(sort);
+        return taskAccessService.readableTasks(getSortedTasks(sort), actor);
     }
 
     @Transactional(readOnly = true)
-    @Cacheable(value = "artistTasks", key = "#userId", condition = "#search == null || #search.isBlank()")
-    public List<Task> getAllUserTasks(Long userId, String sort, String search){
+    public List<Task> getAllUserTasks(CustomUserDetails actor, String sort, String search){
+        Long userId = actor.getId();
         log.debug("Запрос задач исполнителя [User ID: {}]. Фильтр: '{}', Сортировка: '{}'", userId, search, sort);
         if (search != null && !search.trim().isEmpty()) {
-            return taskRepository.findByArtistIdAndTitleContainingIgnoreCaseOrArtistIdAndCommentContainingIgnoreCase(
-                    userId,search.trim(),userId,search.trim());
+            return taskAccessService.readableTasks(taskRepository
+                    .findByArtistIdAndTitleContainingIgnoreCaseOrArtistIdAndCommentContainingIgnoreCase(
+                            userId, search.trim(), userId, search.trim()), actor);
         }
-        return getSortedUserTask(userId, sort);
+        return taskAccessService.readableTasks(getSortedUserTask(userId, sort), actor);
     }
 
     @Transactional(readOnly = true)
-    public List<Task> getSortedFavorites(String email, String sort) {
+    public List<Task> getSortedFavorites(CustomUserDetails actor, String sort) {
+        String email = actor.getUsername();
         log.debug("Запрос избранных задач для [Email: {}]", email);
         User user = userRepository.findByEmail(email).orElseThrow(() -> new UsernameNotFoundException("Пользователь не найден"));
 
-        return getSortedFavoriteTasks(new ArrayList<>(user.getFavouriteTasks()), sort);
+        List<Task> favorites = taskAccessService.readableTasks(new ArrayList<>(user.getFavouriteTasks()), actor);
+        return getSortedFavoriteTasks(favorites, sort);
     }
 
 
     @Transactional
-    @CacheEvict(value = "artistTasks", allEntries = true)
     public void updateTask(Task updatedTask, CustomUserDetails userDetails) {
 
         Task task = taskRepository.findById(updatedTask.getId()).orElseThrow(() -> new TaskNotFoundException(updatedTask.getId()));
 
-        validateTaskAccess(task, userDetails, "TASK_EDIT");
+        taskAccessService.requireEdit(task, userDetails);
+        validateTeamAssignee(task.getTeamId(), updatedTask.getArtistId());
 
-        if (updatedTask.getVersion() != null) {
-            task.setVersion(updatedTask.getVersion());
+        if (updatedTask.getVersion() != null && !updatedTask.getVersion().equals(task.getVersion())) {
+            throw new ObjectOptimisticLockingFailureException(Task.class, task.getId());
         }
 
         Long oldArtistId = task.getArtistId();
@@ -147,7 +181,7 @@ public class TaskService {
         if (updatedTask.getDeadline() != null
                 && updatedTask.getDeadline().isBefore(LocalDateTime.now())
                 && !updatedTask.getDeadline().equals(oldDeadline)) {
-            throw new ConstraintViolationException("Дедлайн не может быть в прошлом", java.util.Collections.emptySet());
+            throw new InvalidTaskDeadlineException();
         }
 
         task.setTitle(updatedTask.getTitle());
@@ -193,12 +227,17 @@ public class TaskService {
     }
 
     @Transactional
-    @CacheEvict(value = "artistTasks", key = "#result.artistId", condition = "#result != null && #result.artistId != null")
+    public void updateTaskWithAttachments(Task updatedTask, List<MultipartFile> files, CustomUserDetails actor) {
+        updateTask(updatedTask, actor);
+        taskAttachmentService.uploadAttachments(files, updatedTask.getId(), actor);
+    }
+
+    @Transactional
     public void softDeleteTask(Long taskId, CustomUserDetails userDetails) {
         Task task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new TaskNotFoundException(taskId));
 
-        validateTaskAccess(task, userDetails, "TASK_DELETE");
+        taskAccessService.requireDelete(task, userDetails);
 
         task.setDeleted(true);
         task.setDeletedAt(LocalDateTime.now());
@@ -213,12 +252,11 @@ public class TaskService {
     }
 
     @Transactional
-    @CacheEvict(value = "artistTasks", allEntries = true)
     public void restoreTask(Long taskId, CustomUserDetails userDetails) {
         Task task = taskRepository.findByIdAndOwnerIdAndDeletedTrue(taskId, userDetails.getId())
                 .orElseThrow(() -> new TaskNotFoundException("Задача в корзине не найдена"));
 
-        validateTaskAccess(task, userDetails, "TASK_DELETE");
+        taskAccessService.requireDelete(task, userDetails);
 
         task.setDeleted(false);
         task.setDeletedAt(null);
@@ -240,28 +278,38 @@ public class TaskService {
             throw new UnauthorizedAccessException("У вас нет прав для просмотра корзины этого пользователя");
         }
         log.debug("Запрос задач из корзины для владельца Owner ID: {}", ownerId);
-        return taskRepository.findAllByOwnerIdAndDeletedTrue(ownerId);
+        return taskAccessService.readableTasks(taskRepository.findAllByOwnerIdAndDeletedTrue(ownerId), userDetails);
     }
 
     @Transactional
     @PreAuthorize("hasAuthority('TASK_DELETE_PERMANENT') or hasRole('ADMIN')")
-    @CacheEvict(value = "artistTasks", allEntries = true)
     public void hardDeleteTask(Long taskId, CustomUserDetails userDetails) {
         Task task = taskRepository.findByIdAndDeletedTrue(taskId)
                 .orElseThrow(() -> new TaskNotFoundException(taskId));
 
-        String authorName = userDetails.getFullName();
+        Long artistId = task.getArtistId();
+        if (task.getTeamId() != null) {
+            taskAccessService.requireTeamMember(task.getTeamId(), userDetails);
+            if (!taskAccessService.isTeamMember(task.getTeamId(), artistId)) {
+                artistId = null;
+            }
+        }
+
+        taskAttachmentService.deleteAllByTask(task);
+        notificationService.deleteAllByTaskId(taskId);
+        taskRepository.removeFromFavorites(taskId);
+        taskRepository.removeTagLinks(taskId);
+        taskRepository.flush();
+        if (taskRepository.deleteFromTrash(taskId, task.getVersion()) != 1) {
+            throw new ObjectOptimisticLockingFailureException(Task.class, taskId);
+        }
 
         eventPublisher.publishEvent(new TaskDeletedEvent(
                 task.getId(),
                 task.getTitle(),
-                task.getArtistId(),
+                artistId,
                 userDetails.getFullName()
         ));
-
-        taskAttachmentService.deleteAllByTaskId(taskId);
-
-        taskRepository.deleteByIdAndDeletedTrue(taskId);
 
         log.info("Задача id {} удалена пользователем {}",taskId, userDetails.getFullName());
 
@@ -270,46 +318,22 @@ public class TaskService {
                 "Задача '" + task.getTitle() + "' удалена безвозвратно");
     }
 
-    /**
-     * Проверяет права доступа пользователя к задаче.
-     * Разрешает доступ если пользователь:
-     * - владелец задачи
-     * - исполнитель задачи
-     * - имеет требуемое разрешение или роль ADMIN
-     *
-     * @param task задача для проверки
-     * @param userDetails текущий пользователь
-     * @param requiredPermission требуемое разрешение (TASK_EDIT, TASK_DELETE)
-     * @throws UnauthorizedAccessException если нет прав доступа
-     */
-    private void validateTaskAccess(Task task, CustomUserDetails userDetails, String requiredPermission) {
-        Long userId = userDetails.getId();
-
-        boolean isOwner = task.getOwnerId() != null && task.getOwnerId().equals(userId);
-        boolean isArtist = task.getArtistId() != null && task.getArtistId().equals(userId);
-
-        if (isOwner || isArtist) {
-            return;
-        }
-
-        boolean hasPermission = userDetails.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals(requiredPermission) ||
-                        a.getAuthority().equals("ROLE_ADMIN"));
-
-        if (!hasPermission) {
-            log.warn("Отказ в доступе к задаче {} пользователю {}", task.getId(), userDetails.getUsername());
-            throw new UnauthorizedAccessException("У вас нет прав для выполнения этой операции над задачей");
+    private void validateTeamAssignee(Long teamId, Long artistId) {
+        if (teamId != null && artistId != null && !taskAccessService.isTeamMember(teamId, artistId)) {
+            throw new BusinessRuleViolationException("Исполнитель должен быть участником команды задачи");
         }
     }
 
 
     @Transactional
-    public void toggleFavorite(String email, Long taskId) {
+    public void toggleFavorite(CustomUserDetails actor, Long taskId) {
+        String email = actor.getUsername();
         log.info("Переключение избранного для пользователя {} и задачи {}", email, taskId);
 
         User user = userRepository.findByEmail(email).orElseThrow(() -> new UsernameNotFoundException("Пользователь не найден"));
 
         Task task = taskRepository.findById(taskId).orElseThrow(() -> new TaskNotFoundException(taskId));
+        taskAccessService.requireRead(task, actor);
 
         if (user.getFavouriteTasks().contains(task)) {
             user.getFavouriteTasks().remove(task);
@@ -329,7 +353,7 @@ public class TaskService {
         Tag tag = tagRepository.findById(tagId)
                 .orElseThrow(() -> new TagNotFoundException("Тег с ID " + tagId + " не найден"));
 
-        validateTaskAccess(task, userDetails, "TASK_EDIT");
+        taskAccessService.requireEdit(task, userDetails);
 
         if (!task.hasTag(tag)) {
             task.addTag(tag);
@@ -347,7 +371,7 @@ public class TaskService {
         Tag tag = tagRepository.findById(tagId)
                 .orElseThrow(() -> new TagNotFoundException("Тег с ID " + tagId + " не найден"));
 
-        validateTaskAccess(task, userDetails, "TASK_EDIT");
+        taskAccessService.requireEdit(task, userDetails);
 
         if (task.hasTag(tag)) {
             task.removeTag(tag);
@@ -362,7 +386,7 @@ public class TaskService {
         Task task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new TaskNotFoundException(taskId));
 
-        validateTaskAccess(task, userDetails, "TASK_EDIT");
+        taskAccessService.requireEdit(task, userDetails);
 
         task.clearTags();
         List<Tag> tags = tagRepository.findAllById(tagIds);
@@ -468,8 +492,9 @@ public class TaskService {
         double completion = total > 0 ? Math.round((double) completed / total * 100.0 * 100.0) / 100.0 : 0.0;
 
         // Предыдущий период той же длительности: [start - (end - start), start)
-        long periodMillis = java.time.Duration.between(start, end).toMillis();
-        LocalDateTime previousStart = start.minus(periodMillis, java.time.temporal.ChronoUnit.MILLIS);
+        LocalDateTime previousStart = start.minus(java.time.Duration.between(start, end));
+        long currentCreated = taskRepository.countCreatedInPeriodByOwnerId(ownerId, start, end);
+        long currentCompleted = countCompletedInPeriod(ownerId, Task.TaskStatus.COMPLETED, start, end);
         long previousTotal = taskRepository.countCreatedInPeriodByOwnerId(ownerId, previousStart, start);
         long previousCompleted = countCompletedInPeriod(ownerId, Task.TaskStatus.COMPLETED, previousStart, start);
 
@@ -486,6 +511,8 @@ public class TaskService {
         dto.setCompletedTasks(completed);
         dto.setOverdueTasks(overdue);
         dto.setCompletionPercentage(completion);
+        dto.setCurrentPeriodCreated(currentCreated);
+        dto.setCurrentPeriodCompleted(currentCompleted);
         dto.setPreviousPeriodCreated(previousTotal);
         dto.setPreviousPeriodCompleted(previousCompleted);
         dto.setDailyCompletions(daily);

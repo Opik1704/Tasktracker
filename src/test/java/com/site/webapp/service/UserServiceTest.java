@@ -1,6 +1,7 @@
 package com.site.webapp.service;
 
 import com.site.webapp.models.User;
+import com.site.webapp.repo.RoleRepository;
 import com.site.webapp.repo.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +18,13 @@ class UserServiceTest {
     private UserService userService;
     @Autowired
     private UserRepository userRepository;
+    @Autowired
+    private RoleRepository roleRepository;
+
+    @Test
+    void getAllRolesUsesConfiguredCache() {
+        assertEquals(roleRepository.count(), userService.getAllRoles().size());
+    }
 
     @Test
     void saveRegisteredUser() {

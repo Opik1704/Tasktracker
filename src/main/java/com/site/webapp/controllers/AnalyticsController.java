@@ -3,6 +3,8 @@ package com.site.webapp.controllers;
 import com.site.webapp.dto.TaskAnalyticsDto;
 import com.site.webapp.security.CustomUserDetails;
 import com.site.webapp.service.TaskService;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -36,7 +38,7 @@ public class AnalyticsController extends LoggingController {
     public String analytics(@AuthenticationPrincipal CustomUserDetails user,
                             @RequestParam(required = false) LocalDate from,
                             @RequestParam(required = false) LocalDate to,
-                            Model model) {
+                            Model model, HttpServletResponse response) {
         if (user == null) {
             return "redirect:/authorization";
         }
@@ -44,6 +46,13 @@ public class AnalyticsController extends LoggingController {
         ZonedDateTime nowMoscow = ZonedDateTime.now(MOSCOW);
         LocalDate end = to != null ? to : nowMoscow.toLocalDate();
         LocalDate start = from != null ? from : end.minusDays(29);
+        model.addAttribute("periodStart", start);
+        model.addAttribute("periodEnd", end);
+        if (start.isAfter(end)) {
+            response.setStatus(HttpStatus.BAD_REQUEST.value());
+            model.addAttribute("periodError", "Дата начала не может быть позже даты окончания");
+            return "analytics";
+        }
 
         // Полуоткрытый интервал [start 00:00, end+1 00:00)
         LocalDateTime periodStart = start.atStartOfDay();
@@ -52,8 +61,6 @@ public class AnalyticsController extends LoggingController {
         TaskAnalyticsDto analytics = taskService.getAnalytics(user.getId(), periodStart, periodEnd);
 
         model.addAttribute("analytics", analytics);
-        model.addAttribute("periodStart", start);
-        model.addAttribute("periodEnd", end);
         return "analytics";
     }
 }

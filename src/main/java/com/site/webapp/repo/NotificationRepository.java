@@ -5,6 +5,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -17,7 +20,9 @@ public interface NotificationRepository extends JpaRepository<Notification,Long>
     long countByUserIdAndReadFalse(Long userId);
 
     List<Notification> findAllByUserIdAndReadFalse(Long userId);
-    void deleteAllByTaskId(Long taskId);
+    @Modifying
+    @Query(value = "DELETE FROM notifications WHERE task_id = :taskId", nativeQuery = true)
+    void deleteAllByTaskId(@Param("taskId") Long taskId);
     long deleteAllByCreatedAtBefore(LocalDateTime threshold);
 
     // === Notification Center ===

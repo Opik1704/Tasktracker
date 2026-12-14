@@ -14,8 +14,8 @@ spec:
     spec:
       containers:
       - name: taskmanager-app
-        image: docker.io/library/webappii-taskmanager-app:latest
-        imagePullPolicy: Never
+        image: registry.example.invalid/taskmanager/webapp:release
+        imagePullPolicy: IfNotPresent
         ports:
           - containerPort: 1024
         resources:
@@ -25,31 +25,20 @@ spec:
           limits:
             memory: "512Mi"
             cpu: "500m"
-        env:
-        - name: DB_URL
-          valueFrom:
-            configMapKeyRef:
-               name: taskmanager-config
-               key: DB_URL
-        - name: DB_USER
-          valueFrom:
-            configMapKeyRef:
-              name: taskmanager-config
-              key: DB_USER
-        - name: DB_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: taskmanager-secret
-              key: DB_PASSWORD
+        envFrom:
+        - configMapRef:
+            name: taskmanager-config
+        - secretRef:
+            name: taskmanager-secret
         livenessProbe:
           httpGet:
-            path: /actuator/health
+            path: /actuator/health/liveness
             port: 1024
           initialDelaySeconds: 30
           periodSeconds: 10
         readinessProbe:
           httpGet:
-            path: /actuator/health
+            path: /actuator/health/readiness
             port: 1024
           initialDelaySeconds: 15
           periodSeconds: 5

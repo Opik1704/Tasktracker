@@ -38,7 +38,7 @@ public class FileStorageService {
     )
     public String uploadFile(MultipartFile file, String folder, String extension) {
         String ext = StringUtils.hasText(extension) ? "." + extension : "";
-        String s3Key = folder + "/" + UUID.randomUUID() + "." + ext;
+        String s3Key = folder + "/" + UUID.randomUUID() + ext;
 
         log.debug("Starting upload file '{}' to S3 bucket '{}' with key '{}'",file.getOriginalFilename(), bucketName, s3Key);
         try{

@@ -1,6 +1,8 @@
 package com.site.webapp.service;
 
+import com.site.webapp.models.Tag;
 import com.site.webapp.models.Task;
+import com.site.webapp.models.TaskAttachment;
 import com.site.webapp.repo.TaskRepository;
 import com.site.webapp.repo.UserRepository;
 import com.site.webapp.security.CustomUserDetails;
@@ -315,6 +317,47 @@ class TaskServiceTest {
 
         assertEquals(Task.TaskStatus.NEW, created.getStatus());
         assertNull(created.getCompletedAt());
+    }
+
+    @Test
+    void createTaskFromExistingTaskCopiesOnlyEditableFields() {
+        var deadline = LocalDateTime.now().plusDays(1).withNano(0);
+        var completedAt = LocalDateTime.now().withNano(0);
+        var sourceTask = new Task("Задача с историей", Task.Priority.HIGH, ownerId, ownerId,
+                deadline, Task.TaskStatus.COMPLETED, "Комментарий");
+        sourceTask.setCompletedAt(completedAt);
+        sourceTask.addTag(new Tag("Исходный тег"));
+        var attachment = new TaskAttachment();
+        attachment.setFileName("source.txt");
+        attachment.setFileSize(1L);
+        attachment.setS3Key("test/creation-source");
+        sourceTask.addAttachment(attachment);
+        var sourceId = taskRepository.saveAndFlush(sourceTask).getId();
+        entityManager.clear();
+
+        var source = taskRepository.findById(sourceId).orElseThrow();
+        var createdId = taskService.createTask(source, ownerDetails).getId();
+        entityManager.flush();
+        entityManager.clear();
+
+        assertNotEquals(sourceId, createdId);
+        var created = taskRepository.findById(createdId).orElseThrow();
+        assertEquals("Задача с историей", created.getTitle());
+        assertEquals(Task.Priority.HIGH, created.getPriority());
+        assertEquals(ownerId, created.getArtistId());
+        assertEquals(ownerId, created.getOwnerId());
+        assertEquals(deadline, created.getDeadline());
+        assertEquals("Комментарий", created.getComment());
+        assertEquals(Task.TaskStatus.NEW, created.getStatus());
+        assertNull(created.getCompletedAt());
+        assertTrue(created.getTags().isEmpty());
+        assertTrue(created.getAttachments().isEmpty());
+
+        var original = taskRepository.findById(sourceId).orElseThrow();
+        assertEquals(Task.TaskStatus.COMPLETED, original.getStatus());
+        assertEquals(completedAt, original.getCompletedAt());
+        assertEquals("Исходный тег", original.getTags().iterator().next().getName());
+        assertEquals("test/creation-source", original.getAttachments().getFirst().getS3Key());
     }
 
     // === updateTask: status transitions ===
