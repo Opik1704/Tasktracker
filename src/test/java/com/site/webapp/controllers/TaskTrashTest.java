@@ -90,6 +90,7 @@ class TaskTrashTest {
     }
 
     @Test
+    @DirtiesContext(methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
     void hardDeleteCleansDependentRowsAndDeletesObjectOnlyAfterCommit() throws Exception {
         owner.setRoles(Set.of(roleRepository.findByName("ROLE_ADMIN").orElseThrow()));
         Task task = saveTask();

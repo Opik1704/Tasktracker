@@ -310,13 +310,33 @@ class TaskServiceTest {
 
     @Test
     void createTask_setsStatusNewAndCompletedAtNull() {
-        var task = new Task("New Task", Task.Priority.HIGH, 10L, ownerId,
+        var task = new Task("New Task", Task.Priority.HIGH, ownerId, ownerId,
                 LocalDateTime.now().plusDays(1), Task.TaskStatus.NEW, null);
 
         var created = taskService.createTask(task, ownerDetails);
 
         assertEquals(Task.TaskStatus.NEW, created.getStatus());
         assertNull(created.getCompletedAt());
+    }
+
+    @Test
+    void personalTaskRejectsMissingOrDeletedAssigneeOnAssignment() {
+        var deleted = new com.site.webapp.models.User("Test", "Deleted", "deleted-assignee@example.test",
+                "test-password", null, null);
+        deleted.setDeleted(true);
+        Long deletedId = userRepository.saveAndFlush(deleted).getId();
+        var task = taskRepository.saveAndFlush(Task.builder("Existing", Task.Priority.HIGH, ownerId).build());
+
+        for (Long invalidId : java.util.List.of(Long.MAX_VALUE, deletedId)) {
+            var source = Task.builder("New", Task.Priority.HIGH, ownerId).artistId(invalidId).build();
+            assertThrows(com.site.webapp.exception.base.BusinessRuleViolationException.class,
+                    () -> taskService.createTask(source, ownerDetails));
+            source.setId(task.getId());
+            source.setVersion(task.getVersion());
+            assertThrows(com.site.webapp.exception.base.BusinessRuleViolationException.class,
+                    () -> taskService.updateTask(source, ownerDetails));
+        }
+        assertNull(task.getArtistId());
     }
 
     @Test
@@ -658,7 +678,7 @@ class TaskServiceTest {
     @Test
     void createTask_withFutureDeadline_succeeds() {
         var futureDeadline = LocalDateTime.now().plusDays(7);
-        var task = new Task("Future Deadline Task", Task.Priority.HIGH, 10L, ownerId,
+        var task = new Task("Future Deadline Task", Task.Priority.HIGH, ownerId, ownerId,
                 futureDeadline, Task.TaskStatus.NEW, null);
 
         var created = taskService.createTask(task, ownerDetails);
@@ -670,7 +690,7 @@ class TaskServiceTest {
 
     @Test
     void createTask_withNullDeadline_succeeds() {
-        var task = new Task("No Deadline Task", Task.Priority.HIGH, 10L, ownerId,
+        var task = new Task("No Deadline Task", Task.Priority.HIGH, ownerId, ownerId,
                 null, Task.TaskStatus.NEW, null);
 
         var created = taskService.createTask(task, ownerDetails);

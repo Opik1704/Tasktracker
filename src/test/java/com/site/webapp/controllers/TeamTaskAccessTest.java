@@ -28,6 +28,7 @@ import java.io.ByteArrayInputStream;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.matchesPattern;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -109,6 +110,23 @@ class TeamTaskAccessTest {
                         .with(user(details(outsider))).with(csrf()))
                 .andExpect(status().isForbidden());
         assertEquals(countBefore, taskRepository.count());
+    }
+
+    @Test
+    void bothTaskListsExposeOnlyTheTeamsMembersAsTeamAssignees() throws Exception {
+        createTeamTask("Задача участника", member.getId());
+        String teamOptions = "<template[^>]*data-assignees-team=\"" + team.getId() + "\"[^>]*>";
+        String memberOption = "<option[^>]*value=\"" + member.getId() + "\"";
+        String outsiderOption = "<option[^>]*value=\"" + outsider.getId() + "\"";
+        for (String page : new String[]{"/all-tasks", "/user-tasks"}) {
+            mockMvc.perform(get(page).with(user(details(member))))
+                    .andExpect(status().isOk())
+                    .andExpect(content().string(containsString("data-task-team=\"" + team.getId() + "\"")))
+                    .andExpect(content().string(matchesPattern("(?s).*" + teamOptions
+                            + "(?:(?!</template>).)*" + memberOption + ".*")))
+                    .andExpect(content().string(not(matchesPattern("(?s).*" + teamOptions
+                            + "(?:(?!</template>).)*" + outsiderOption + ".*"))));
+        }
     }
 
     @Test

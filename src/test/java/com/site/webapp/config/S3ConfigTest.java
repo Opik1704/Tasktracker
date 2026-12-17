@@ -1,12 +1,18 @@
 package com.site.webapp.config;
 
 import com.site.webapp.service.FileStorageService;
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.mock.web.MockMultipartFile;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -29,7 +35,7 @@ class S3ConfigTest {
                 }
                 switch (exchange.getRequestMethod()) {
                     case "PUT" -> {
-                        stored.set(exchange.getRequestBody().readAllBytes());
+                        stored.set(readObject(exchange));
                         exchange.sendResponseHeaders(200, -1);
                     }
                     case "GET" -> {
@@ -68,6 +74,48 @@ class S3ConfigTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    private static byte[] readObject(HttpExchange exchange) throws IOException {
+        InputStream body = exchange.getRequestBody();
+        String encoding = exchange.getRequestHeaders().getFirst("Content-Encoding");
+        String payloadHash = exchange.getRequestHeaders().getFirst("x-amz-content-sha256");
+        boolean chunkedEncoding = encoding != null && Arrays.stream(encoding.split(","))
+                .anyMatch(value -> "aws-chunked".equalsIgnoreCase(value.trim()));
+        boolean signedStream = payloadHash != null && payloadHash.startsWith("STREAMING-");
+        if (!chunkedEncoding && !signedStream) {
+            return body.readAllBytes();
+        }
+
+        ByteArrayOutputStream decoded = new ByteArrayOutputStream();
+        int chunkSize;
+        while ((chunkSize = Integer.parseInt(readLine(body).split(";", 2)[0], 16)) != 0) {
+            byte[] chunk = body.readNBytes(chunkSize);
+            if (chunk.length != chunkSize || !readLine(body).isEmpty()) {
+                throw new IOException("Invalid S3 chunk body");
+            }
+            decoded.write(chunk);
+        }
+        while (!readLine(body).isEmpty()) {
+            // Optional checksum trailers follow the last chunk.
+        }
+        String length = exchange.getRequestHeaders().getFirst("x-amz-decoded-content-length");
+        if (length == null || decoded.size() != Long.parseLong(length) || body.read() != -1) {
+            throw new IOException("Invalid S3 decoded content length");
+        }
+        return decoded.toByteArray();
+    }
+
+    private static String readLine(InputStream body) throws IOException {
+        ByteArrayOutputStream line = new ByteArrayOutputStream();
+        int next;
+        while ((next = body.read()) != -1 && next != '\r') {
+            line.write(next);
+        }
+        if (next != '\r' || body.read() != '\n') {
+            throw new IOException("Missing S3 chunk line ending");
+        }
+        return line.toString(StandardCharsets.US_ASCII);
     }
 
     @Test
