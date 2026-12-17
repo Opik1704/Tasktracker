@@ -1,6 +1,7 @@
 package com.site.webapp.controllers;
 
 import com.site.webapp.exception.file.FileStorageException;
+import com.site.webapp.exception.mail.EmailSendException;
 import com.site.webapp.models.InviteToken;
 import com.site.webapp.models.Permission;
 import com.site.webapp.models.Role;
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.session.FindByIndexNameSessionRepository;
 import org.springframework.session.Session;
 import org.springframework.session.SessionRepository;
@@ -64,6 +66,7 @@ class AuditWebFlowsTest {
     @Autowired private TaskRepository tasks;
     @Autowired private TaskAttachmentRepository attachments;
     @Autowired private UserService userService;
+    @Autowired private PasswordEncoder passwordEncoder;
     @Autowired private JdbcIndexedSessionRepository sessions;
     @Autowired private EntityManager entityManager;
     @MockitoBean private FileStorageService storage;
@@ -118,6 +121,55 @@ class AuditWebFlowsTest {
         invites.saveAndFlush(expired);
         mvc.perform(get("/registration/invite").param("token", expired.getToken()))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void failingInviteDeliveryKeepsOneLinkForRetry() throws Exception {
+        String email = "retry-invite@example.test";
+        actor.setRoles(Set.of(roles.findByName("ROLE_ADMIN").orElseThrow()));
+        doThrow(new EmailSendException("SMTP failure", new IllegalStateException("synthetic SMTP details")))
+                .doNothing().when(emailService).sendInvite(eq(email), anyString());
+
+        var firstResponse = mvc.perform(post("/admin/invites/send").param("email", email)
+                        .param("roleName", "ROLE_EMPLOYEE").with(user(principal())).with(csrf()))
+                .andExpect(redirectedUrl("/admin/invites"))
+                .andExpect(flash().attributeExists("errorMessage", "sendInviteDto", "inviteUrl"))
+                .andReturn();
+        String inviteUrl = (String) firstResponse.getFlashMap().get("inviteUrl");
+        assertEquals(1, invites.count());
+
+        mvc.perform(post("/admin/invites/send").param("email", email)
+                        .param("roleName", "ROLE_EMPLOYEE").with(user(principal())).with(csrf()))
+                .andExpect(redirectedUrl("/admin/invites"))
+                .andExpect(flash().attribute("inviteUrl", inviteUrl));
+        assertEquals(1, invites.count());
+        verify(emailService, times(2)).sendInvite(email, inviteUrl);
+    }
+
+    @Test
+    void passwordPolicyRejectsNewWeakPasswordsAndAcceptsLegacyPasswordForChange() throws Exception {
+        String oldPassword = "old1";
+        actor.setPassword(passwordEncoder.encode(oldPassword));
+        users.saveAndFlush(actor);
+
+        mvc.perform(post("/registration").param("firstName", "Тест").param("lastName", "Участник")
+                        .param("email", "weak-password@example.test").param("password", oldPassword)
+                        .param("confirmPassword", oldPassword).with(csrf()))
+                .andExpect(model().attributeHasFieldErrors("userForm", "password"));
+        mvc.perform(post("/profile/change-password").param("oldPassword", oldPassword)
+                        .param("newPassword", "я".repeat(37)).param("confirmPassword", "я".repeat(37))
+                        .with(user(principal())).with(csrf()))
+                .andExpect(redirectedUrl("/profile"))
+                .andExpect(flash().attributeExists("errorMessage"));
+        assertTrue(passwordEncoder.matches(oldPassword, actor.getPassword()));
+
+        String newPassword = "длинная парольная фраза";
+        mvc.perform(post("/profile/change-password").param("oldPassword", oldPassword)
+                        .param("newPassword", newPassword).param("confirmPassword", newPassword)
+                        .with(user(principal())).with(csrf()))
+                .andExpect(redirectedUrl("/profile"))
+                .andExpect(flash().attributeExists("successMessage"));
+        assertTrue(passwordEncoder.matches(newPassword, actor.getPassword()));
     }
 
     @Test
