@@ -1,5 +1,7 @@
 package com.site.webapp.service;
 
+import com.site.webapp.dto.ResourceDownloadDto;
+import com.site.webapp.exception.file.InvalidFileTypeException;
 import com.site.webapp.events.AvatarUploadedEvent;
 import com.site.webapp.events.UserArchivedEvent;
 import com.site.webapp.events.AvatarDeletedEvent;
@@ -18,8 +20,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.InputStream;
+import java.util.Locale;
 import java.util.Set;
+import org.springframework.cache.annotation.CacheEvict;
 
 @Service
 @Transactional(readOnly = true)
@@ -54,12 +57,16 @@ public class UserAvatarService {
     }
 
     @Transactional
+    @CacheEvict(value = "users", key = "#userId")
     public void uploadAvatar(Long userId, MultipartFile file) {
         log.debug("Запрос на загрузку аватара пользователем ID: {}, файл: '{}', размер: {} байт",
                 userId, file.getOriginalFilename(), file.getSize());
         fileValidator.validateNotEmpty(file);
         fileValidator.validateMimeType(file, ALLOWED_MIME_TYPES );
         String cleanExtension = fileValidator.sanitizeExtension(file, ALLOWED_EXTENSIONS);
+        String contentType = avatarContentType(cleanExtension);
+        fileValidator.validateMimeType(file, Set.of(contentType));
+        fileValidator.validateMagicBytes(file, contentType);
         fileValidator.validateDimension(file, minDimension, maxDimension);
 
         User user = userRepository.findById(userId).orElseThrow(() -> new UserNotFoundException("User not found"));
@@ -74,19 +81,18 @@ public class UserAvatarService {
 
         String rawFilename = file.getOriginalFilename();
         String safeFilename = rawFilename != null ? StringUtils.cleanPath(rawFilename) : "avatar." + cleanExtension;
+        eventPublisher.publishEvent(new AvatarUploadedEvent(userId, safeFilename, s3Key));
 
         user.setAvatarS3Key(s3Key);
         user.setOriginalAvatarFileName(safeFilename);
 
         userRepository.save(user);
 
-        eventPublisher.publishEvent(new AvatarUploadedEvent(userId, safeFilename, s3Key));
-
         log.info("Аватар успешно обновлен для пользователя ID: {}, s3Key: {}", userId, s3Key);
 
     }
 
-    public InputStream downloadAvatar(Long userId){
+    public ResourceDownloadDto downloadAvatar(Long userId) {
         log.debug("Запрос на скачивание аватара для пользователя ID: {}", userId);
         User user = userRepository.findById(userId).orElseThrow(() -> {
             log.warn("Скачивание аватара отклонено: пользователь ID {} не найден", userId);
@@ -100,11 +106,30 @@ public class UserAvatarService {
             throw new AvatarNotFoundException(userId);
         }
         log.info("Загрузка аватара из S3 по ключу: {} для пользователя ID: {}", s3Key, userId);
-        return fileStorageService.downloadFile(s3Key);
+        String extension = StringUtils.getFilenameExtension(s3Key);
+        if (extension == null || !ALLOWED_EXTENSIONS.contains(extension.toLowerCase(Locale.ROOT))) {
+            throw new AvatarNotFoundException(userId);
+        }
+        return new ResourceDownloadDto(fileStorageService.downloadFile(s3Key),
+                user.getOriginalAvatarFileName(), avatarContentType(extension.toLowerCase(Locale.ROOT)), -1);
+    }
+
+    public boolean hasAvatar(Long userId) {
+        return userRepository.existsByIdAndAvatarS3KeyIsNotNull(userId);
+    }
+
+    private String avatarContentType(String extension) {
+        return switch (extension) {
+            case "jpg", "jpeg" -> "image/jpeg";
+            case "png" -> "image/png";
+            case "webp" -> "image/webp";
+            default -> throw new InvalidFileTypeException("Неподдерживаемый тип аватара");
+        };
     }
 
 
     @Transactional
+    @CacheEvict(value = "users", key = "#userId")
     public void deleteAvatar(Long userId) {
         log.debug("Запрос на удаление аватара пользователя ID: {}", userId);
         User user = userRepository.findById(userId).orElseThrow(() -> new UserNotFoundException(userId));

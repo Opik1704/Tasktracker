@@ -3,6 +3,7 @@ package com.site.webapp.service;
 
 import com.site.webapp.events.AvatarDeletedEvent;
 import com.site.webapp.events.UserArchivedEvent;
+import com.site.webapp.events.UserRolesChangedEvent;
 import com.site.webapp.exception.security.InvalidPasswordException;
 import com.site.webapp.exception.user.SelfDeleteException;
 import com.site.webapp.exception.user.UserNotFoundException;
@@ -16,6 +17,7 @@ import com.site.webapp.repo.RoleRepository;
 import com.site.webapp.repo.TaskRepository;
 import com.site.webapp.repo.UserRepository;
 import com.site.webapp.security.CustomUserDetails;
+import com.site.webapp.security.NewPassword;
 import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -75,7 +77,6 @@ public class UserService implements UserDetailsService {
     @Override
     @NonNull
     @Transactional(readOnly = true)
-    @Cacheable(value = "users", key = "#email", unless = "#result == null")
     public UserDetails loadUserByUsername(@NonNull String email) throws UsernameNotFoundException{
         log.info("Попытка входа пользователя с email: {}", email);
 
@@ -121,8 +122,7 @@ public class UserService implements UserDetailsService {
 
     public long getActiveTaskCount(Long artistId) {
         if (artistId == null) return 0;
-        LocalDateTime limitDate = LocalDateTime.now().plusDays(14);
-        return taskRepository.countByArtistIdAndStatusNot(artistId, Task.TaskStatus.COMPLETED);
+        return taskRepository.countByArtistIdAndStatusNotIn(artistId, Task.TaskStatus.INACTIVE);
     }
 
     @Transactional
@@ -146,17 +146,19 @@ public class UserService implements UserDetailsService {
         User user = userRepository.findById(userId).orElseThrow(() -> new UserNotFoundException("Пользователь не найден"));
 
         if (!passwordEncoder.matches(oldPassword, user.getPassword())) {
-            log.warn("Неверный старый пароль для пользователя: {}", user.getEmail());
+            log.warn("Неверный текущий пароль для пользователя ID {}", userId);
             throw new InvalidPasswordException("Неверный текущий пароль");
         }
 
+        if (!NewPassword.Validator.meetsPolicy(newPassword)) {
+            throw new InvalidPasswordException(NewPassword.MESSAGE);
+        }
         if (!newPassword.equals(confirmPassword)) {
-            log.warn("Новые пароли не совпадают для пользователя {}", user.getEmail());
             throw new InvalidPasswordException("Новый пароль и подтверждение не совпадают");
         }
 
         user.setPassword(passwordEncoder.encode(newPassword));
-        log.info("Пароль для пользователя {} успешно обновлен", user.getEmail());
+        log.info("Пароль для пользователя ID {} обновлён", userId);
     }
 
     /**
@@ -188,7 +190,10 @@ public class UserService implements UserDetailsService {
         }
         log.debug("Пользователь {}: роли изменены с {} на {}", user.getEmail(), user.getRoles(), newRoles);
 
-        user.setRoles(newRoles);
+        if (!newRoles.equals(user.getRoles())) {
+            user.setRoles(newRoles);
+            eventPublisher.publishEvent(new UserRolesChangedEvent(user.getEmail()));
+        }
 
         log.info("Роли пользователя ID {} обновлены", userId);
     }

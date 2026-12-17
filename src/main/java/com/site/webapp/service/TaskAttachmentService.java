@@ -4,6 +4,7 @@ import com.site.webapp.config.AttachmentProperties;
 import com.site.webapp.dto.ResourceDownloadDto;
 import com.site.webapp.events.FileAttachedEvent;
 import com.site.webapp.events.FileDeletedEvent;
+import com.site.webapp.exception.file.AttachmentNotFoundException;
 import com.site.webapp.exception.task.TaskNotFoundException;
 import com.site.webapp.models.Task;
 import com.site.webapp.models.TaskAttachment;
@@ -14,14 +15,16 @@ import com.site.webapp.validator.FileValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.http.MediaType;
+import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 @Service
 @Transactional(readOnly = true)
@@ -34,130 +37,117 @@ public class TaskAttachmentService {
     private final ApplicationEventPublisher eventPublisher;
     private final FileValidator fileValidator;
     private final AttachmentProperties attachmentProperties;
+    private final TaskAccessService taskAccessService;
 
     public TaskAttachmentService(FileStorageService fileStorageService,
                                  TaskAttachmentRepository taskAttachmentRepository,
                                  TaskRepository taskRepository,
                                  ApplicationEventPublisher eventPublisher,
                                  AttachmentProperties attachmentProperties,
-                                 FileValidator fileValidator) {
+                                 FileValidator fileValidator,
+                                 TaskAccessService taskAccessService) {
         this.fileStorageService = fileStorageService;
         this.taskAttachmentRepository = taskAttachmentRepository;
         this.taskRepository = taskRepository;
         this.eventPublisher = eventPublisher;
         this.attachmentProperties = attachmentProperties;
         this.fileValidator = fileValidator;
+        this.taskAccessService = taskAccessService;
 
     }
 
     @Transactional
-    public String uploadAttachment(MultipartFile file,Long taskId){
-        log.debug("Старт загрузки вложения для задачи ID: {}, файл: '{}', размер: {} байт", taskId, file.getOriginalFilename(), file.getSize());
+    public void uploadAttachments(List<MultipartFile> files, Long taskId, CustomUserDetails actor) {
+        List<MultipartFile> selected = files == null ? List.of()
+                : files.stream().filter(file -> !file.isEmpty()).toList();
+        if (selected.isEmpty()) {
+            return;
+        }
+        Task task = taskRepository.findById(taskId).orElseThrow(() -> new TaskNotFoundException(taskId));
+        taskAccessService.requireEdit(task, actor);
 
-        fileValidator.validateNotEmpty(file);
+        List<ValidatedAttachment> validated = selected.stream().map(this::validate).toList();
+        for (ValidatedAttachment attachment : validated) {
+            storeAttachment(task, attachment);
+        }
+    }
+
+    private ValidatedAttachment validate(MultipartFile file) {
         fileValidator.validateSize(file, attachmentProperties.getMaxSizeBytes());
-        String cleanExtension = fileValidator.sanitizeExtension(file, attachmentProperties.getAllowedTypes().keySet());
-        String expectedMimeType = attachmentProperties.getAllowedTypes().get(cleanExtension);
+        String extension = fileValidator.sanitizeExtension(file, attachmentProperties.getAllowedTypes().keySet());
+        String expectedMimeType = attachmentProperties.getAllowedTypes().get(extension);
+        String declared = file.getContentType();
+        if (StringUtils.hasText(declared) && !MediaType.APPLICATION_OCTET_STREAM_VALUE.equalsIgnoreCase(declared)) {
+            fileValidator.validateMimeType(file, Set.of(expectedMimeType));
+        }
         fileValidator.validateMagicBytes(file, expectedMimeType);
-        log.trace("Файл '{}' прошел валидацию типа и Magic Bytes", file.getOriginalFilename());
+        return new ValidatedAttachment(file, extension, expectedMimeType);
+    }
 
-        Task task = taskRepository.findById(taskId).orElseThrow(() -> new TaskNotFoundException("Невозможно найти задачу с ID: " + taskId));
-
-        String s3Key = fileStorageService.uploadFile(file, "task-attachments", cleanExtension);
-        log.info("Вложение загружено в S3 с ключом: {}", s3Key);
+    private void storeAttachment(Task task, ValidatedAttachment validated) {
+        MultipartFile file = validated.file();
+        String s3Key = fileStorageService.uploadFile(file, "task-attachments", validated.extension());
+        eventPublisher.publishEvent(new FileAttachedEvent(task.getId(), task.getArtistId(), s3Key));
 
         TaskAttachment taskAttachment = new TaskAttachment();
         taskAttachment.setTask(task);
         taskAttachment.setS3Key(s3Key);
         taskAttachment.setFileName(file.getOriginalFilename());
-        taskAttachment.setContentType(file.getContentType());
+        taskAttachment.setContentType(validated.contentType());
         taskAttachment.setFileSize(file.getSize());
 
         taskAttachmentRepository.save(taskAttachment);
 
-        Long currentUserId = getCurrentUserId();
-        boolean isUploadedByArtist = currentUserId != null && currentUserId.equals(task.getArtistId());
-
-        eventPublisher.publishEvent(new FileAttachedEvent(
-                taskId,
-                task.getArtistId(),
-                s3Key
-        ));
-        log.info("Вложение успешно сохранено для задачи ID: {}, s3Key: {}", taskId, s3Key);
-        return s3Key;
+        log.info("Вложение сохранено для задачи ID {}", task.getId());
     }
 
-    public List<TaskAttachment> getAttachmentsByTaskId(Long taskId) {
-        log.debug("Запрос списка вложений для задачи ID: {}", taskId);
-        if (!taskRepository.existsById(taskId)) {
-            log.warn("Запрос вложений отклонен: задача ID {} не найдена", taskId);
-            throw new IllegalArgumentException("Невозможно найти задачу с ID: " + taskId);
-        }
-        List<TaskAttachment> attachments = taskAttachmentRepository.findByTaskId(taskId);
-        log.debug("Найдено вложений: {} для задачи ID: {}", attachments.size(), taskId);
-        return attachments;
-    }
-
-    public ResourceDownloadDto downloadAttachment(Long attachmentId) {
+    public ResourceDownloadDto downloadAttachment(Long attachmentId, CustomUserDetails actor) {
         log.debug("Запрос на скачивание вложения ID: {}", attachmentId);
-        TaskAttachment attachment = taskAttachmentRepository.findById(attachmentId)
-                .orElseThrow(() -> {
-                    log.warn("Скачивание отклонено: вложение с ID {} не найдено в БД", attachmentId);
-                    return new IllegalArgumentException("Вложение не найдено с ID: " + attachmentId);
-                });
+        TaskAttachment attachment = taskAttachmentRepository.findWithTaskById(attachmentId)
+                .orElseThrow(AttachmentNotFoundException::new);
+        taskAccessService.requireRead(attachment.getTask(), actor);
 
         log.info("Скачивание файла вложения '{}' (S3 key: {})", attachment.getFileName(), attachment.getS3Key());
         InputStream inputStream = fileStorageService.downloadFile(attachment.getS3Key());
+        String extension = StringUtils.getFilenameExtension(attachment.getFileName());
+        String contentType = extension == null ? MediaType.APPLICATION_OCTET_STREAM_VALUE
+                : attachmentProperties.getAllowedTypes().getOrDefault(extension.toLowerCase(Locale.ROOT),
+                        MediaType.APPLICATION_OCTET_STREAM_VALUE);
         return new ResourceDownloadDto(
                 inputStream,
                 attachment.getFileName(),
-                attachment.getContentType(),
+                contentType,
                 attachment.getFileSize()
         );
     }
 
     @Transactional
-    public void deleteAttachment(Long attachmentId){
-        log.debug("Запрос на удаление вложения ID: {}", attachmentId);
-        TaskAttachment taskAttachment = taskAttachmentRepository.findById(attachmentId)
-                .orElseThrow(() -> {
-                    log.warn("Удаление отклонено: вложение с ID {} не найдено", attachmentId);
-                    return new IllegalArgumentException("Не найдено вложение с ID: " + attachmentId);
-                });
-
-        Long taskId = taskAttachment.getTask().getId();
-        Long artistId = taskAttachment.getTask().getArtistId();
-        String s3Key = taskAttachment.getS3Key();
-        String fileName = taskAttachment.getFileName();
-
-        taskAttachmentRepository.delete(taskAttachment);
-        log.info("Запись вложения ID: {} удалена из БД", attachmentId);
-
-        eventPublisher.publishEvent(new FileDeletedEvent(
-                taskId,
-                artistId,
-                s3Key
-        ));
-
-        log.debug("Событие FileDeletedEvent отправлено для вложения ID: {}. Физическое удаление из S3 произойдет после коммита транзакции.", attachmentId);
+    public void deleteAttachment(Long attachmentId, Long taskId, CustomUserDetails actor) {
+        TaskAttachment attachment = taskAttachmentRepository.findWithTaskById(attachmentId)
+                .orElseThrow(AttachmentNotFoundException::new);
+        Task task = attachment.getTask();
+        taskAccessService.requireEdit(task, actor);
+        if (!task.getId().equals(taskId)) {
+            throw new AttachmentNotFoundException();
+        }
+        deleteAttachment(attachment, task);
     }
 
     @Transactional
-    public void deleteAllByTaskId(Long taskId) {
-        log.info("Запуск полного удаления всех вложений для задачи ID: {}", taskId);
-        List<TaskAttachment> attachments = taskAttachmentRepository.findByTaskId(taskId);
+    void deleteAllByTask(Task task) {
+        List<TaskAttachment> attachments = taskAttachmentRepository.findByTaskId(task.getId());
         for (TaskAttachment attachment : attachments) {
-            deleteAttachment(attachment.getId());
+            deleteAttachment(attachment, task);
         }
-        log.info("Все вложения для задачи ID {} успешно удалены", taskId);
     }
 
-    private Long getCurrentUserId() {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication != null && authentication.getPrincipal() instanceof CustomUserDetails userDetails) {
-            return userDetails.getId();
-        }
-        log.trace("Не удалось извлечь userId из текущего SecurityContextHolder");
-        return null;
+    private void deleteAttachment(TaskAttachment attachment, Task task) {
+        task.removeAttachment(attachment);
+        taskAttachmentRepository.delete(attachment);
+        eventPublisher.publishEvent(new FileDeletedEvent(task.getId(), task.getArtistId(), attachment.getS3Key()));
+        log.info("Запись вложения ID {} удалена из БД", attachment.getId());
+    }
+
+    private record ValidatedAttachment(MultipartFile file, String extension, String contentType) {
     }
 }

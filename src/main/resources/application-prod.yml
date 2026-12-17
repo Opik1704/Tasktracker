@@ -1,13 +1,15 @@
 server:
   port: ${PORT:1024}
+  forward-headers-strategy: framework
   servlet:
     session:
       timeout: 30m
       cookie:
         http-only: true
         secure: true
-        same-site: strict
+        same-site: lax
 app:
+  public-base-url: ${APP_PUBLIC_BASE_URL}
   upload:
     dir: ${APP_UPLOAD_DIR:/app/uploads}
 spring:
@@ -53,22 +55,29 @@ spring:
             enable: true
           starttls:
             enable: false
-  aws:
-    s3:
-      endpoint: ${S3_ENDPOINT:https://s3.amazonaws.com}
-      access-key: ${S3_ACCESS_KEY}
-      secret-key: ${S3_SECRET_KEY}
-      bucket-name: ${S3_BUCKET_NAME:taskmanager-uploads}
-      region: ${S3_REGION:ru-central1}
-  logging:
-    file:
-      name: /app/logs/taskmanager.log
-    level:
-      root: WARN
-      com.site.webapp: INFO
-      org.springframework.web: WARN
-      org.hibernate.SQL: OFF
-    structured:
-      format:
-        file: json
-        console: json
+aws:
+  s3:
+    endpoint: ${S3_ENDPOINT}
+    access-key: ${S3_ACCESS_KEY}
+    secret-key: ${S3_SECRET_KEY}
+    bucket-name: ${S3_BUCKET_NAME}
+    region: ${S3_REGION}
+logging:
+  file:
+    name: /app/logs/taskmanager.log
+  level:
+    root: WARN
+    com.site.webapp: INFO
+    org.springframework.web: WARN
+    org.hibernate.SQL: OFF
+    org.flywaydb: INFO
+  structured:
+    format:
+      file: ecs
+      console: ecs
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never

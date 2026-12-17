@@ -1,6 +1,6 @@
 spring:
   profiles:
-    active: dev
+    default: dev
   application:
     name: webapp
   session:
@@ -11,14 +11,16 @@ spring:
     multipart:
       enabled: true
       max-file-size: 15MB
-      max-request-size: 15MB
+      max-request-size: 32MB
 server:
+  tomcat:
+    max-swallow-size: 32MB
   servlet:
     session:
       timeout: 30m
       cookie:
         http-only: true
-        same-site: strict
+        same-site: lax
 app:
   async:
     core-pool-size: 2

@@ -26,6 +26,7 @@ uploads/
 **/uploads/*
 uploads/*
 !uploads/.gitkeep
+/backups/
 
 ### Environment & Secrets ###
 .env

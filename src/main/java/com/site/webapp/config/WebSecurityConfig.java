@@ -3,10 +3,13 @@ package com.site.webapp.config;
 import com.site.webapp.service.RegistrationService;
 import com.site.webapp.service.UserService;
 import com.site.webapp.exception.user.UserAlreadyExistsException;
+import com.site.webapp.security.GoogleUserDetails;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -28,7 +31,7 @@ import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWrite
  * - Формы логина/регистрации
  * - OAuth2 через Google
  * - Права доступа к /admin/**
- * - CSRF отключен
+ * - CSRF для форм с исключением маршрутов /api/**
  * - Методную безопасность (@PreAuthorize)
  */
 @Configuration
@@ -88,6 +91,10 @@ public class WebSecurityConfig{
             .authorizeHttpRequests(auth->auth
                 .requestMatchers("/css/**", "/js/**", "/images/**", "/uploads/**", "/favicon.ico").permitAll()
                 .requestMatchers("/registration").permitAll()
+                .requestMatchers(HttpMethod.GET, "/registration/invite").permitAll()
+                .requestMatchers(HttpMethod.POST, "/registration/invite-token").permitAll()
+                .requestMatchers(HttpMethod.GET, "/actuator/health/liveness", "/actuator/health/readiness")
+                    .permitAll()
                 .requestMatchers("/authorization").permitAll()
                 .requestMatchers("/admin/**").hasRole("ADMIN")
                 .anyRequest().authenticated()
@@ -132,16 +139,13 @@ public class WebSecurityConfig{
         String provider = userRequest.getClientRegistration().getRegistrationId();
 
         try {
-            registrationService.registerOAuth2User(oAuth2User, provider);
-        } catch (UserAlreadyExistsException e) {
-            // Удалённый/заархивированный аккаунт: контролируемая ошибка входа
-            // вместо HTTP 500. Spring Security перенаправит на страницу логина с ошибкой.
-            log.warn("OAuth2 вход запрещён ({}): {}", provider, e.getMessage());
+            return new GoogleUserDetails(registrationService.registerOAuth2User(oAuth2User, provider),
+                    oAuth2User.getAttributes());
+        } catch (UserAlreadyExistsException | DataIntegrityViolationException e) {
+            log.warn("Google OAuth2 отклонён из-за конфликта аккаунтов");
             throw new OAuth2AuthenticationException(
-                    new OAuth2Error("account_deleted", e.getMessage(), null), e);
+                    new OAuth2Error("account_conflict", "Аккаунт нельзя связать автоматически", null));
         }
-
-        return oAuth2User;
     }
 
 }

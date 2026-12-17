@@ -8,19 +8,19 @@ BACKUP_DIR="./backups"
 DATE=$(date +%Y%m%d_%H%M%S)
 BACKUP_FILE="$BACKUP_DIR/db_backup_$DATE.dump"
 
-mkdir -p $BACKUP_DIR
+umask 077
+mkdir -p "$BACKUP_DIR" || exit 1
 
 echo "=== Запуск бэкапа базы данных $DB_NAME из контейнера $CONTAINER_NAME ==="
 
-docker exec -t $CONTAINER_NAME pg_dump -U $DB_USER -d $DB_NAME -F c -b > $BACKUP_FILE
-
-if [ $? -eq 0 ]; then
+if docker exec "$CONTAINER_NAME" pg_dump -U "$DB_USER" -d "$DB_NAME" -F c -b > "$BACKUP_FILE.partial" &&
+   mv -- "$BACKUP_FILE.partial" "$BACKUP_FILE"; then
   echo "Бэкап успешно создан: $BACKUP_FILE"
 else
   echo "Ошибка при создании бэкапа!"
   exit 1
 fi
 
-find $BACKUP_DIR -type f -name "*.dump" -mtime +7 -delete
+find "$BACKUP_DIR" -type f -name "db_backup_*.dump" -mtime +7 -delete
 
 echo "=== Ротация завершена (удалены файлы старше 7 дней) ==="

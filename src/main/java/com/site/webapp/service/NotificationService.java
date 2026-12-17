@@ -29,11 +29,14 @@ public class NotificationService {
     private final NotificationRepository notificationRepository;
     private final UserRepository userRepository;
     private final TaskRepository taskRepository;
+    private final TaskAccessService taskAccessService;
 
-    public NotificationService(NotificationRepository notificationRepository, UserRepository userRepository, TaskRepository taskRepository){
+    public NotificationService(NotificationRepository notificationRepository, UserRepository userRepository,
+                               TaskRepository taskRepository, TaskAccessService taskAccessService) {
         this.notificationRepository = notificationRepository;
         this.userRepository = userRepository;
         this.taskRepository = taskRepository;
+        this.taskAccessService = taskAccessService;
     }
 
     @Transactional
@@ -52,10 +55,11 @@ public class NotificationService {
         notification.setCreatedAt(LocalDateTime.now());
 
         if (taskId != null) {
-            if (!taskRepository.existsById(taskId)) {
-                throw new TaskNotFoundException(taskId);
+            Task task = taskRepository.findById(taskId).orElseThrow(() -> new TaskNotFoundException(taskId));
+            if (task.getTeamId() != null && !taskAccessService.isTeamMember(task.getTeamId(), userId)) {
+                return;
             }
-            notification.setTask(taskRepository.getReferenceById(taskId));
+            notification.setTask(task);
         }
 
         notificationRepository.save(notification);
@@ -114,10 +118,13 @@ public class NotificationService {
     public int sendUrgentReminders() {
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime twoHoursLater = now.plusHours(2);
-        List<Task> urgentTasks = taskRepository.findAllByDeadlineBetween(now, twoHoursLater);
+        List<Task> urgentTasks = taskRepository.findAllByDeadlineBetweenAndStatusNotIn(now, twoHoursLater, Task.TaskStatus.INACTIVE);
 
         int sentCount = 0;
         for (Task task : urgentTasks) {
+            if (task.getTeamId() != null && !taskAccessService.isTeamMember(task.getTeamId(), task.getArtistId())) {
+                continue;
+            }
             try {
                 String message = "До дедлайна задачи '" + task.getTitle() + "' осталось меньше 2 часов";
                 createNotification(task.getArtistId(), task.getId(), message);

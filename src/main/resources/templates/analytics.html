@@ -111,7 +111,9 @@
         <label>По: <input type="date" name="to" th:value="${periodEnd}"></label>
         <button type="submit">Показать</button>
     </form>
+    <p th:if="${periodError}" th:text="${periodError}" role="alert"></p>
 
+    <th:block th:if="${analytics != null}">
     <div class="cards">
         <div class="card">
             <div class="value" th:text="${analytics.totalTasks}">0</div>
@@ -137,8 +139,8 @@
 
     <div class="comparison">
         <h3>Сравнение с предыдущим периодом</h3>
-        <p>За текущий период создано задач: <strong th:text="${analytics.totalTasks}">0</strong>,
-           завершено: <strong th:text="${analytics.completedTasks}">0</strong></p>
+        <p>За текущий период создано задач: <strong th:text="${analytics.currentPeriodCreated}">0</strong>,
+           завершено: <strong th:text="${analytics.currentPeriodCompleted}">0</strong></p>
         <p>В предыдущем периоде создано: <strong th:text="${analytics.previousPeriodCreated}">0</strong>,
            завершено: <strong th:text="${analytics.previousPeriodCompleted}">0</strong></p>
     </div>
@@ -161,6 +163,7 @@
         </tr>
         </tbody>
     </table>
+    </th:block>
 </div>
 </body>
 </html>

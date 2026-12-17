@@ -1,22 +1,28 @@
 package com.site.webapp.controllers;
 
 import com.site.webapp.dto.SendInviteDto;
+import com.site.webapp.exception.base.BusinessRuleViolationException;
+import com.site.webapp.exception.base.EntityAlreadyExistsException;
+import com.site.webapp.exception.mail.EmailSendException;
+import com.site.webapp.exception.user.RoleNotFoundException;
 import com.site.webapp.models.InviteToken;
 import com.site.webapp.models.Role;
 import com.site.webapp.models.User;
 import com.site.webapp.security.CustomUserDetails;
+import com.site.webapp.service.EmailService;
 import com.site.webapp.service.InviteService;
 import com.site.webapp.service.UserService;
-import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.validation.BindingResult;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
-import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
+import org.springframework.web.util.UriComponentsBuilder;
 
 import java.util.List;
 
@@ -26,11 +32,16 @@ public class AdminController extends LoggingController{
 
     private final UserService userService;
     private final InviteService inviteService;
+    private final EmailService emailService;
+    private final String publicBaseUrl;
 
     public AdminController(UserService userService,
-                           InviteService inviteService) {
+                           InviteService inviteService, EmailService emailService,
+                           @Value("${app.public-base-url:http://localhost:1024}") String publicBaseUrl) {
         this.userService = userService;
         this.inviteService = inviteService;
+        this.emailService = emailService;
+        this.publicBaseUrl = publicBaseUrl;
     }
 
     @GetMapping
@@ -48,10 +59,12 @@ public class AdminController extends LoggingController{
     }
 
     @GetMapping("/invites")
-    public String showInvitePage(Model model) {
+    public String showInvitePage(Model model, HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
         if (!model.containsAttribute("sendInviteDto")) {
             model.addAttribute("sendInviteDto", new SendInviteDto());
         }
+        model.addAttribute("roles", userService.getAllRoles());
         return "admin/invites";
     }
 
@@ -66,13 +79,27 @@ public class AdminController extends LoggingController{
             return "redirect:/admin/invites";
         }
 
-        InviteToken invite = inviteService.createInvite(sendInviteDto);
+        InviteToken invite;
+        try {
+            invite = inviteService.createInvite(sendInviteDto);
+        } catch (BusinessRuleViolationException | EntityAlreadyExistsException | RoleNotFoundException exception) {
+            redirectAttributes.addFlashAttribute("errorMessage", exception.getMessage());
+            redirectAttributes.addFlashAttribute("sendInviteDto", sendInviteDto);
+            return "redirect:/admin/invites";
+        }
 
-        String baseUrl = ServletUriComponentsBuilder.fromCurrentContextPath().build().toUriString();
-        String inviteUrl = baseUrl + "/registration/invite?token=" + invite.getToken();
-
-        redirectAttributes.addFlashAttribute("successMessage",
-                "Приглашение создано! Ссылка для регистрации: " + inviteUrl);
+        String inviteUrl = UriComponentsBuilder.fromUriString(publicBaseUrl)
+                .path("/registration/invite").queryParam("token", invite.getToken()).build().toUriString();
+        redirectAttributes.addFlashAttribute("inviteUrl", inviteUrl);
+        try {
+            emailService.sendInvite(invite.getEmail(), inviteUrl);
+            redirectAttributes.addFlashAttribute("inviteDelivered", true);
+        } catch (EmailSendException exception) {
+            log.warn("Не удалось доставить приглашение ID {}", invite.getId());
+            redirectAttributes.addFlashAttribute("sendInviteDto", sendInviteDto);
+            redirectAttributes.addFlashAttribute("errorMessage", "Не удалось отправить письмо. "
+                    + "Повторите отправку или передайте ссылку получателю.");
+        }
 
         return "redirect:/admin/invites";
     }

@@ -18,11 +18,13 @@ public class TaskPlanService {
 
     private final TaskRepository taskRepository;
     private final NotificationService notificationService;
+    private final TaskAccessService taskAccessService;
 
     public TaskPlanService(TaskRepository taskRepository,
-                           NotificationService notificationService) {
+                           NotificationService notificationService, TaskAccessService taskAccessService) {
         this.taskRepository = taskRepository;
         this.notificationService = notificationService;
+        this.taskAccessService = taskAccessService;
     }
 
     public int sendWeeklyPlan() {
@@ -44,7 +46,7 @@ public class TaskPlanService {
     private int processTasks(LocalDateTime start, LocalDateTime end, String messageTemplate) {
         log.info("Загрузка задач и пользователей за период {} - {}", start, end);
 
-        List<Task> allTasks = taskRepository.findAllByDeadlineBetween(start, end);
+        List<Task> allTasks = taskRepository.findAllByDeadlineBetweenAndStatusNotIn(start, end, Task.TaskStatus.INACTIVE);
 
         if (allTasks.isEmpty()) {
             log.info("Нет задач в этом периоде");
@@ -53,6 +55,7 @@ public class TaskPlanService {
 
         Map<Long, List<Task>> tasksByUserId = allTasks.stream()
                 .filter(task -> task.getArtistId() != null)
+                .filter(task -> task.getTeamId() == null || taskAccessService.isTeamMember(task.getTeamId(), task.getArtistId()))
                 .collect(Collectors.groupingBy(Task::getArtistId));
 
         for (Map.Entry<Long, List<Task>> entry : tasksByUserId.entrySet()) {

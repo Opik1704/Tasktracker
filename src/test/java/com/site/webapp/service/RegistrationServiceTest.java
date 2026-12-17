@@ -34,8 +34,9 @@ class RegistrationServiceTest {
     private OAuth2User oauth2User(String email) {
         return new DefaultOAuth2User(
                 List.of(),
-                Map.of("email", email, "given_name", "Ivan", "family_name", "Ivanov"),
-                "email");
+                Map.of("sub", email + "-subject", "email", email, "email_verified", true,
+                        "given_name", "Ivan", "family_name", "Ivanov"),
+                "sub");
     }
 
     @Test
@@ -77,5 +78,22 @@ class RegistrationServiceTest {
 
         assertEquals(1, userRepository.findByEmailIncludingDeleted("once@test.com")
                 .map(u -> 1).orElse(0));
+    }
+
+    @Test
+    void googleDoesNotAttachToAnExistingPasswordAccountByEmail() {
+        userRepository.saveAndFlush(new User("Local", "Account", "local@test.com", "test-password", null, null));
+        assertThrows(UserAlreadyExistsException.class,
+                () -> registrationService.registerOAuth2User(oauth2User("local@test.com"), "google"));
+    }
+
+    @Test
+    void googleRejectsUnverifiedEmail() {
+        OAuth2User unverified = new DefaultOAuth2User(List.of(),
+                Map.of("sub", "unverified-subject", "email", "unverified@test.com", "email_verified", false,
+                        "given_name", "Ivan", "family_name", "Ivanov"), "sub");
+        assertThrows(org.springframework.security.oauth2.core.OAuth2AuthenticationException.class,
+                () -> registrationService.registerOAuth2User(unverified, "google"));
+        assertTrue(userRepository.findByEmail("unverified@test.com").isEmpty());
     }
 }

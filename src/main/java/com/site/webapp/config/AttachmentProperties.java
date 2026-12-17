@@ -2,6 +2,7 @@ package com.site.webapp.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
+import org.springframework.util.unit.DataSize;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -11,7 +12,7 @@ import java.util.Set;
 /**
  * Конфигурация свойств вложений файлов.
  * Загружает настройки из application.properties с префиксом app.attachment:
- * - maxSizeBytes: максимальный размер файла (по умолчанию 10MB)
+ * - max-size: максимальный размер файла (по умолчанию 10MB)
  * - allowedTypes: разрешенные MIME-типы файлов
  * - forbiddenExtensions: запрещенные расширения файлов
  */
@@ -29,6 +30,14 @@ public class AttachmentProperties {
 
     public void setMaxSizeBytes(long maxSizeBytes) {
         this.maxSizeBytes = maxSizeBytes;
+    }
+
+    public DataSize getMaxSize() {
+        return DataSize.ofBytes(maxSizeBytes);
+    }
+
+    public void setMaxSize(DataSize maxSize) {
+        this.maxSizeBytes = maxSize.toBytes();
     }
 
     public Map<String, String> getAllowedTypes() {

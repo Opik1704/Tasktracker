@@ -1,5 +1,7 @@
 package com.site.webapp.dto;
 
+import com.site.webapp.security.NewPassword;
+
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -14,11 +16,11 @@ import jakarta.validation.constraints.Size;
  */
 public class RegistrationDto {
     @NotBlank(message = "Имя обязательно")
-    @Size(min = 1,max = 50,message = "Имя должно содержать от 1 до 50 символов")
+    @Size(min = 2,max = 50,message = "Имя должно содержать от 2 до 50 символов")
     private String firstName;
 
     @NotBlank(message = "Фамилия обязательна")
-    @Size(min = 1,max= 50,message = "Фамилия должна содержать от 1 до 50 символов" )
+    @Size(min = 2,max= 50,message = "Фамилия должна содержать от 2 до 50 символов" )
     private String lastName;
 
     @NotBlank(message = "Email обязателен")
@@ -26,7 +28,7 @@ public class RegistrationDto {
     private String email;
 
     @NotBlank(message = "Пароль обязателен")
-    @Size(min = 4, message = "Пароль должен содержать не менее 4 символов")
+    @NewPassword
     private String password;
 
     @NotBlank(message = "Подтверждение пароля обязательно")

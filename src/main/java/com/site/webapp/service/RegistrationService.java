@@ -3,6 +3,7 @@ package com.site.webapp.service;
 import com.site.webapp.dto.AcceptInviteDto;
 import com.site.webapp.dto.RegistrationDto;
 import com.site.webapp.exception.security.InvalidInviteTokenException;
+import com.site.webapp.exception.security.InvalidPasswordException;
 import com.site.webapp.exception.user.RoleNotFoundException;
 import com.site.webapp.exception.user.UserAlreadyExistsException;
 import com.site.webapp.models.InviteToken;
@@ -12,15 +13,19 @@ import com.site.webapp.repo.InviteTokenRepository;
 import com.site.webapp.repo.RoleRepository;
 import com.site.webapp.repo.UserRepository;
 import com.site.webapp.security.SecurityRoles;
+import com.site.webapp.security.NewPassword;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
@@ -57,21 +62,18 @@ public class RegistrationService {
             throw new IllegalArgumentException("RegistrationDto cannot be null");
         }
 
-        log.debug("Попытка стандартной регистрации пользователя с email: {}", registrationDto.getEmail());
-
         if(userRepository.existsByEmail(registrationDto.getEmail())){
-            throw new UserAlreadyExistsException("User with email " + registrationDto.getEmail() + " already exists");
+            throw new UserAlreadyExistsException("Пользователь с этим адресом уже зарегистрирован");
         }
 
         // Удалённый/архивированный аккаунт с тем же email не может быть зарегистрирован повторно
         if (userRepository.findByEmailIncludingDeleted(registrationDto.getEmail()).isPresent()) {
-            log.warn("Попытка регистрации на email удалённого пользователя: {}", registrationDto.getEmail());
-            throw new UserAlreadyExistsException("Аккаунт с email " + registrationDto.getEmail() + " был удалён. Обратитесь к администратору.");
+            throw new UserAlreadyExistsException("Аккаунт с этим адресом был удалён. Обратитесь к администратору.");
         }
 
         User user = new User();
         user.setEmail(registrationDto.getEmail());
-        user.setPassword(passwordEncoder.encode(registrationDto.getPassword()));
+        user.setPassword(encodeNewPassword(registrationDto.getPassword(), registrationDto.getConfirmPassword()));
         user.setFirstName(registrationDto.getFirstName());
         user.setLastName(registrationDto.getLastName());
 
@@ -80,7 +82,7 @@ public class RegistrationService {
         user.setRoles(Set.of(employeeRole));
 
         User savedUser = userService.saveRegisteredUser(user);
-        log.info("Успешно зарегистрирован новый стандартный пользователь ID {} ({})", savedUser.getId(), savedUser.getEmail());
+        log.info("Зарегистрирован пользователь ID {}", savedUser.getId());
 
         return savedUser;
     }
@@ -89,32 +91,29 @@ public class RegistrationService {
     @Transactional
     public User registerOAuth2User(OAuth2User oAuth2User, String provider){
         String email = oAuth2User.getAttribute("email");
-
-        if (email == null || email.isBlank()) {
-            log.error("Ошибка авторизации через OAuth2 ({}): провайдер не предоставил email", provider);
-            throw new IllegalArgumentException("OAuth2 provider did not return an email");
+        String subject = oAuth2User.getAttribute("sub");
+        if (!"google".equals(provider) || subject == null || subject.isBlank() || subject.length() > 255
+                || email == null || email.isBlank() || email.length() > 255
+                || !Boolean.TRUE.equals(oAuth2User.getAttribute("email_verified"))) {
+            throw new OAuth2AuthenticationException(new OAuth2Error("unverified_google_account"));
         }
+        email = email.strip().toLowerCase(Locale.ROOT);
 
-        log.debug("Обработка OAuth2 входа/регистрации через {} для email: {}", provider, email);
-
-        Optional<User> existingUser = userRepository.findByEmail(email);
-
+        Optional<User> existingUser = userRepository.findByGoogleSubject(subject);
         if (existingUser.isPresent()) {
-            User user = existingUser.get();
-            log.info("Пользователь ID {} ({}) успешно авторизован через OAuth2 ({})", user.getId(), email, provider);
-            return user;
+            return existingUser.get();
         }
 
-        // Пользователь скрыт @SQLRestriction (deleted = true) — повторная регистрация запрещена
-        if (userRepository.findByEmailIncludingDeleted(email).isPresent()) {
-            log.warn("Попытка повторного входа через OAuth2 ({}) удалённым пользователем с email {}", provider, email);
-            throw new UserAlreadyExistsException("Аккаунт с email " + email + " был удалён. Обратитесь к администратору.");
+        if (userRepository.existsGoogleSubjectIncludingDeleted(subject)
+                || userRepository.findByEmailIncludingDeleted(email).isPresent()) {
+            throw new UserAlreadyExistsException("Этот аккаунт уже зарегистрирован. Используйте исходный способ входа.");
         }
 
         User user = new User();
         user.setEmail(email);
-        user.setFirstName(oAuth2User.getAttribute("given_name"));
-        user.setLastName(oAuth2User.getAttribute("family_name"));
+        user.setGoogleSubject(subject);
+        user.setFirstName(googleName(oAuth2User.getAttribute("given_name"), "Google"));
+        user.setLastName(googleName(oAuth2User.getAttribute("family_name"), "Пользователь"));
 
         user.setPassword(passwordEncoder.encode(UUID.randomUUID().toString()));
 
@@ -123,43 +122,38 @@ public class RegistrationService {
         user.setRoles(Set.of(employeeRole));
 
         User savedUser = userRepository.save(user);
-        log.info("Успешно создан новый аккаунт через OAuth2 ({}) ID {} ({})", provider, savedUser.getId(), savedUser.getEmail());
+        log.info("Создан аккаунт через OAuth2 для пользователя ID {}", savedUser.getId());
         return savedUser;
     }
 
+    private String googleName(String value, String fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        String name = value.strip();
+        return name.length() >= 2 && name.length() <= 50 ? name : fallback;
+    }
+
+
+    @Transactional(readOnly = true)
+    public boolean isInviteUsable(String token) {
+        return inviteTokenRepository.findByToken(token).filter(InviteToken::isValid).isPresent();
+    }
 
     @Transactional
     public User registerByInviteToken(String tokenValue, AcceptInviteDto registrationDto) {
+        InviteToken invite = inviteTokenRepository.findByTokenForUpdate(tokenValue)
+                .filter(InviteToken::isValid)
+                .orElseThrow(() -> new InvalidInviteTokenException("Приглашение недействительно или уже использовано"));
 
-        InviteToken invite = inviteTokenRepository.findByToken(tokenValue)
-                .orElseThrow(() -> {
-                    log.warn("Попытка регистрации по несуществующему токену: {}", tokenValue);
-                    return new InvalidInviteTokenException("Недействительный или истекший токен");
-                });
-
-        if (invite.isUsed()) {
-            log.warn("Попытка повторного использования токена {} для email {}", tokenValue, invite.getEmail());
-            throw new InvalidInviteTokenException("Токен приглашения уже был использован");
-        }
-
-        if (invite.isExpired()) {
-            log.warn("Попытка использования просроченного токена {} (истек {})", tokenValue, invite.getExpiresAt());
-            throw new InvalidInviteTokenException("Срок действия токена приглашения истек");
-        }
-
-        if (userRepository.existsByEmail(invite.getEmail())) {
-            log.warn("Попытка регистрации по инвайту на уже существующий email: {}", invite.getEmail());
-            throw new UserAlreadyExistsException("Пользователь с email " + invite.getEmail() + " уже существует");
-        }
-
-        if (userRepository.findByEmailIncludingDeleted(invite.getEmail()).isPresent()) {
-            log.warn("Попытка регистрации по инвайту на email удалённого пользователя: {}", invite.getEmail());
-            throw new UserAlreadyExistsException("Аккаунт с email " + invite.getEmail() + " был удалён. Обратитесь к администратору.");
+        if (userRepository.existsByEmailIgnoreCaseIncludingDeleted(invite.getEmail())) {
+            log.warn("Отклонено погашение приглашения ID {} для существующей учётной записи", invite.getId());
+            throw new UserAlreadyExistsException("Для этого адреса уже существует учётная запись");
         }
 
         User user = new User();
         user.setEmail(invite.getEmail());
-        user.setPassword(passwordEncoder.encode(registrationDto.getPassword()));
+        user.setPassword(encodeNewPassword(registrationDto.getPassword(), registrationDto.getConfirmPassword()));
         user.setFirstName(registrationDto.getFirstName());
         user.setLastName(registrationDto.getLastName());
 
@@ -174,7 +168,17 @@ public class RegistrationService {
 
         invite.setUsedAt(LocalDateTime.now());
         inviteTokenRepository.save(invite);
-        log.info("Пользователь ID {} ({}) успешно зарегистрирован по токену инвайта", savedUser.getId(), savedUser.getEmail());
+        log.info("Пользователь ID {} зарегистрирован по приглашению ID {}", savedUser.getId(), invite.getId());
         return savedUser;
+    }
+
+    private String encodeNewPassword(String password, String confirmation) {
+        if (!NewPassword.Validator.meetsPolicy(password)) {
+            throw new InvalidPasswordException(NewPassword.MESSAGE);
+        }
+        if (!password.equals(confirmation)) {
+            throw new InvalidPasswordException("Пароли не совпадают");
+        }
+        return passwordEncoder.encode(password);
     }
 }

@@ -12,13 +12,13 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import jakarta.persistence.PrePersist;
-import org.hibernate.annotations.SQLDelete;
 import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.annotations.UpdateTimestamp;
 
 @Entity
 @Table(name = "tasks",indexes = {
         @Index(name = "idx_tasks_owner_id", columnList = "owner_id"),
+        @Index(name = "idx_tasks_team_id", columnList = "team_id"),
 
         @Index(name = "idx_tasks_artist_deleted", columnList = "artist_id, deleted"),
         @Index(name = "idx_tasks_deadline", columnList = "deadline"),
@@ -28,7 +28,6 @@ import org.hibernate.annotations.UpdateTimestamp;
         @Index(name = "idx_tasks_title", columnList = "title"),
         @Index(name = "idx_tasks_comment", columnList = "comment")
 })
-@SQLDelete(sql = "UPDATE tasks SET deleted = true WHERE id = ?")
 @SQLRestriction("deleted = false")
 public class Task {
 
@@ -39,6 +38,7 @@ public class Task {
 
     @NotBlank(message = "Название задачи не может быть пустым")
     @Column(nullable = false)
+    @Size(max = 255, message = "Название задачи должно содержать не более 255 символов")
     private String title;
 
     @NotNull(message = "Укажите приоритет")
@@ -56,6 +56,9 @@ public class Task {
     @NotNull(message = "Автор задачи обязателен")
     @Column(nullable = false, updatable = false)
     private Long ownerId;
+
+    @Column(name = "team_id", updatable = false)
+    private Long teamId;
 
     private LocalDateTime deadline;
 
@@ -87,7 +90,9 @@ public class Task {
     private Set<Tag> tags = new HashSet<>();
 
     public enum TaskStatus {
-        NEW, IN_PROGRESS,TESTING, REVIEW, COMPLETED, CANCELLED, ARCHIVED
+        NEW, IN_PROGRESS, TESTING, REVIEW, COMPLETED, CANCELLED, ARCHIVED;
+
+        public static final Set<TaskStatus> INACTIVE = Set.of(COMPLETED, CANCELLED, ARCHIVED);
     }
 
     public enum Priority {
@@ -110,6 +115,58 @@ public class Task {
         this.deadline = deadline;
         this.comment = comment;
         this.status = status;
+    }
+
+    public static Builder builder(String title, Priority priority, Long ownerId) {
+        return new Builder(title, priority, ownerId);
+    }
+
+    public static class Builder {
+        private final String title;
+        private final Priority priority;
+        private final Long ownerId;
+        private TaskStatus status = TaskStatus.NEW;
+        private Long teamId;
+        private Long artistId;
+        private LocalDateTime deadline;
+        private String comment;
+
+        private Builder(String title, Priority priority, Long ownerId) {
+            this.title = title;
+            this.priority = priority;
+            this.ownerId = ownerId;
+        }
+
+        public Builder status(TaskStatus status) {
+            this.status = status;
+            return this;
+        }
+
+        public Builder artistId(Long artistId) {
+            this.artistId = artistId;
+            return this;
+        }
+
+        public Builder teamId(Long teamId) {
+            this.teamId = teamId;
+            return this;
+        }
+
+        public Builder deadline(LocalDateTime deadline) {
+            this.deadline = deadline;
+            return this;
+        }
+
+        public Builder comment(String comment) {
+            this.comment = comment;
+            return this;
+        }
+
+        public Task build() {
+            Task task = new Task(title, priority, artistId, ownerId, deadline, status, comment);
+            task.teamId = teamId;
+            return task;
+        }
     }
 
     // Logic
@@ -173,6 +230,10 @@ public class Task {
     }
     public void setOwnerId(Long ownerId) {
         this.ownerId = ownerId;
+    }
+
+    public Long getTeamId() {
+        return teamId;
     }
 
     public LocalDateTime getDeadline() {

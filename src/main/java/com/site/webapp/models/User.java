@@ -9,6 +9,7 @@ import org.hibernate.annotations.SQLRestriction;
 import org.springframework.security.core.userdetails.UserDetails;
 import jakarta.validation.constraints.Size;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 import java.util.Collection;
 import java.util.HashSet;
@@ -28,12 +29,12 @@ public class User implements UserDetails {
     private Long id;
 
     @NotBlank(message = "Имя обязательно")
-    @Size(min=2,max = 50, message = "Имя должно содержать не менее 2 символов")
+    @Size(min = 2, max = 50, message = "Имя должно содержать от 2 до 50 символов")
     @Column(nullable = false)
     private String firstName;
 
     @NotBlank(message = "Фамилия обязательна")
-    @Size(min=2,max = 50, message = "Фамилия должна содержать не менее 2 символов")
+    @Size(min = 2, max = 50, message = "Фамилия должна содержать от 2 до 50 символов")
     @Column(nullable = false)
     private String lastName;
 
@@ -42,7 +43,9 @@ public class User implements UserDetails {
     @Column(unique = true, nullable = false)
     private String email;
 
-    @Size(min=4, message = "Пароль должен содержать не менее 4 символов")
+    @Column(name = "google_subject", unique = true)
+    private String googleSubject;
+
     @Column(nullable = false)
     private String password;
 
@@ -100,6 +103,14 @@ public class User implements UserDetails {
 
     public Long getId() {
         return id;
+    }
+
+    public String getGoogleSubject() {
+        return googleSubject;
+    }
+
+    public void setGoogleSubject(String googleSubject) {
+        this.googleSubject = googleSubject;
     }
     public void setId(Long id) {
         this.id = id;
@@ -197,7 +208,14 @@ public class User implements UserDetails {
     @Override
     @Nonnull
     public Collection<? extends GrantedAuthority> getAuthorities() {
-        return getRoles();
+        Set<SimpleGrantedAuthority> authorities = new HashSet<>();
+        for (Role role : roles) {
+            authorities.add(new SimpleGrantedAuthority(role.getAuthority()));
+            for (Permission permission : role.getPermissions()) {
+                authorities.add(new SimpleGrantedAuthority(permission.getAuthority()));
+            }
+        }
+        return Set.copyOf(authorities);
     }
     @Override
     @Nonnull
