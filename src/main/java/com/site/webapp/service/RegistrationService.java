@@ -3,6 +3,7 @@ package com.site.webapp.service;
 import com.site.webapp.dto.AcceptInviteDto;
 import com.site.webapp.dto.RegistrationDto;
 import com.site.webapp.exception.security.InvalidInviteTokenException;
+import com.site.webapp.exception.security.InvalidPasswordException;
 import com.site.webapp.exception.user.RoleNotFoundException;
 import com.site.webapp.exception.user.UserAlreadyExistsException;
 import com.site.webapp.models.InviteToken;
@@ -12,6 +13,7 @@ import com.site.webapp.repo.InviteTokenRepository;
 import com.site.webapp.repo.RoleRepository;
 import com.site.webapp.repo.UserRepository;
 import com.site.webapp.security.SecurityRoles;
+import com.site.webapp.security.NewPassword;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -60,21 +62,18 @@ public class RegistrationService {
             throw new IllegalArgumentException("RegistrationDto cannot be null");
         }
 
-        log.debug("Попытка стандартной регистрации пользователя с email: {}", registrationDto.getEmail());
-
         if(userRepository.existsByEmail(registrationDto.getEmail())){
-            throw new UserAlreadyExistsException("User with email " + registrationDto.getEmail() + " already exists");
+            throw new UserAlreadyExistsException("Пользователь с этим адресом уже зарегистрирован");
         }
 
         // Удалённый/архивированный аккаунт с тем же email не может быть зарегистрирован повторно
         if (userRepository.findByEmailIncludingDeleted(registrationDto.getEmail()).isPresent()) {
-            log.warn("Попытка регистрации на email удалённого пользователя: {}", registrationDto.getEmail());
-            throw new UserAlreadyExistsException("Аккаунт с email " + registrationDto.getEmail() + " был удалён. Обратитесь к администратору.");
+            throw new UserAlreadyExistsException("Аккаунт с этим адресом был удалён. Обратитесь к администратору.");
         }
 
         User user = new User();
         user.setEmail(registrationDto.getEmail());
-        user.setPassword(passwordEncoder.encode(registrationDto.getPassword()));
+        user.setPassword(encodeNewPassword(registrationDto.getPassword(), registrationDto.getConfirmPassword()));
         user.setFirstName(registrationDto.getFirstName());
         user.setLastName(registrationDto.getLastName());
 
@@ -83,7 +82,7 @@ public class RegistrationService {
         user.setRoles(Set.of(employeeRole));
 
         User savedUser = userService.saveRegisteredUser(user);
-        log.info("Успешно зарегистрирован новый стандартный пользователь ID {} ({})", savedUser.getId(), savedUser.getEmail());
+        log.info("Зарегистрирован пользователь ID {}", savedUser.getId());
 
         return savedUser;
     }
@@ -123,7 +122,7 @@ public class RegistrationService {
         user.setRoles(Set.of(employeeRole));
 
         User savedUser = userRepository.save(user);
-        log.info("Успешно создан новый аккаунт через OAuth2 ({}) ID {} ({})", provider, savedUser.getId(), savedUser.getEmail());
+        log.info("Создан аккаунт через OAuth2 для пользователя ID {}", savedUser.getId());
         return savedUser;
     }
 
@@ -147,19 +146,14 @@ public class RegistrationService {
                 .filter(InviteToken::isValid)
                 .orElseThrow(() -> new InvalidInviteTokenException("Приглашение недействительно или уже использовано"));
 
-        if (userRepository.existsByEmail(invite.getEmail())) {
-            log.warn("Попытка регистрации по инвайту на уже существующий email: {}", invite.getEmail());
-            throw new UserAlreadyExistsException("Пользователь с email " + invite.getEmail() + " уже существует");
-        }
-
-        if (userRepository.findByEmailIncludingDeleted(invite.getEmail()).isPresent()) {
-            log.warn("Попытка регистрации по инвайту на email удалённого пользователя: {}", invite.getEmail());
-            throw new UserAlreadyExistsException("Аккаунт с email " + invite.getEmail() + " был удалён. Обратитесь к администратору.");
+        if (userRepository.existsByEmailIgnoreCaseIncludingDeleted(invite.getEmail())) {
+            log.warn("Отклонено погашение приглашения ID {} для существующей учётной записи", invite.getId());
+            throw new UserAlreadyExistsException("Для этого адреса уже существует учётная запись");
         }
 
         User user = new User();
         user.setEmail(invite.getEmail());
-        user.setPassword(passwordEncoder.encode(registrationDto.getPassword()));
+        user.setPassword(encodeNewPassword(registrationDto.getPassword(), registrationDto.getConfirmPassword()));
         user.setFirstName(registrationDto.getFirstName());
         user.setLastName(registrationDto.getLastName());
 
@@ -174,7 +168,17 @@ public class RegistrationService {
 
         invite.setUsedAt(LocalDateTime.now());
         inviteTokenRepository.save(invite);
-        log.info("Пользователь ID {} ({}) успешно зарегистрирован по токену инвайта", savedUser.getId(), savedUser.getEmail());
+        log.info("Пользователь ID {} зарегистрирован по приглашению ID {}", savedUser.getId(), invite.getId());
         return savedUser;
+    }
+
+    private String encodeNewPassword(String password, String confirmation) {
+        if (!NewPassword.Validator.meetsPolicy(password)) {
+            throw new InvalidPasswordException(NewPassword.MESSAGE);
+        }
+        if (!password.equals(confirmation)) {
+            throw new InvalidPasswordException("Пароли не совпадают");
+        }
+        return passwordEncoder.encode(password);
     }
 }

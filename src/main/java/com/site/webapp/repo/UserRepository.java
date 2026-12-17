@@ -25,6 +25,9 @@ public interface UserRepository extends JpaRepository<User,Long> {
 
     boolean existsByEmail(String email);
 
+    @Query(value = "SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower(:email))", nativeQuery = true)
+    boolean existsByEmailIgnoreCaseIncludingDeleted(@Param("email") String email);
+
     /**
      * Поиск пользователя по email без учёта soft delete.
      * Обходит Hibernate {@code @SQLRestriction("deleted = false")}, чтобы

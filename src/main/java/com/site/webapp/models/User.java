@@ -29,12 +29,12 @@ public class User implements UserDetails {
     private Long id;
 
     @NotBlank(message = "Имя обязательно")
-    @Size(min=2,max = 50, message = "Имя должно содержать не менее 2 символов")
+    @Size(min = 2, max = 50, message = "Имя должно содержать от 2 до 50 символов")
     @Column(nullable = false)
     private String firstName;
 
     @NotBlank(message = "Фамилия обязательна")
-    @Size(min=2,max = 50, message = "Фамилия должна содержать не менее 2 символов")
+    @Size(min = 2, max = 50, message = "Фамилия должна содержать от 2 до 50 символов")
     @Column(nullable = false)
     private String lastName;
 
@@ -46,7 +46,6 @@ public class User implements UserDetails {
     @Column(name = "google_subject", unique = true)
     private String googleSubject;
 
-    @Size(min=4, message = "Пароль должен содержать не менее 4 символов")
     @Column(nullable = false)
     private String password;
 

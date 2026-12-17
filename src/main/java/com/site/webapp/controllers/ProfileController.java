@@ -75,8 +75,7 @@ public class ProfileController extends LoggingController {
 //        if (currentUser == null) return "redirect:/authorization";
 
         if (bindingResult.hasErrors()) {
-            redirectAttributes.addFlashAttribute("org.springframework.validation.BindingResult.changePasswordDto", bindingResult);
-            redirectAttributes.addFlashAttribute("changePasswordDto", changePasswordDto);
+            redirectAttributes.addFlashAttribute("errorMessage", bindingResult.getAllErrors().getFirst().getDefaultMessage());
             return "redirect:/profile";
         }
 

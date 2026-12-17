@@ -1,7 +1,7 @@
 package com.site.webapp.dto;
 
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Size;
+import com.site.webapp.security.NewPassword;
 
 /**
  * DTO для смены пароля пользователя.
@@ -17,7 +17,7 @@ public class ChangePasswordDto {
     private String oldPassword;
 
     @NotBlank(message =  "Введите новый пароль")
-    @Size(min = 4, message = "Пароль должен содержать не менее 4 символов")
+    @NewPassword
     private String newPassword;
 
     @NotBlank(message =  "Подтвердите новый пароль")

@@ -11,8 +11,9 @@
     <a th:href="@{/admin}">К управлению пользователями</a>
     <h1>Приглашения</h1>
     <p th:if="${errorMessage}" th:text="${errorMessage}" class="alert alert-danger"></p>
-    <p th:if="${inviteUrl}" class="alert alert-success">
-        Приглашение создано. <a th:href="${inviteUrl}" rel="noreferrer">Ссылка регистрации</a>
+    <p th:if="${inviteDelivered}" class="alert alert-success">Приглашение отправлено.</p>
+    <p th:if="${inviteUrl}">
+        <a th:href="${inviteUrl}" rel="noreferrer">Ссылка регистрации</a>
     </p>
     <form th:action="@{/admin/invites/send}" th:object="${sendInviteDto}" method="post">
         <label for="email">Email</label>

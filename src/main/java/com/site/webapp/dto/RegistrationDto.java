@@ -1,5 +1,7 @@
 package com.site.webapp.dto;
 
+import com.site.webapp.security.NewPassword;
+
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -26,7 +28,7 @@ public class RegistrationDto {
     private String email;
 
     @NotBlank(message = "Пароль обязателен")
-    @Size(min = 4, message = "Пароль должен содержать не менее 4 символов")
+    @NewPassword
     private String password;
 
     @NotBlank(message = "Подтверждение пароля обязательно")

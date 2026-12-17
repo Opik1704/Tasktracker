@@ -47,8 +47,6 @@ public class RegistrationController extends LoggingController {
 
         registrationService.registerStandartUser(registrationDto);
 
-        log.info("Пользователь {} успешно зарегистрирован", registrationDto.getEmail());
-
         return "redirect:/authorization?registered=true";
     }
 

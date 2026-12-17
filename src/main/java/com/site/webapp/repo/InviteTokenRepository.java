@@ -14,6 +14,9 @@ public interface InviteTokenRepository extends JpaRepository<InviteToken, Long> 
 
     Optional<InviteToken> findByToken(String token);
 
+    Optional<InviteToken> findFirstByEmailIgnoreCaseAndUsedAtIsNullAndExpiresAtAfterOrderByIdDesc(
+            String email, LocalDateTime now);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select invite from InviteToken invite where invite.token = :token")
     Optional<InviteToken> findByTokenForUpdate(@Param("token") String token);
