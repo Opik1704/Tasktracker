@@ -5,6 +5,23 @@
 </head>
 <body>
 <div th:fragment="editTaskModal" class="modal fade" id="editTaskModal" tabindex="-1">
+    <template data-assignees-team="">
+        <option th:each="user : ${users}" th:value="${user.id}" th:text="${user.fullName}"></option>
+    </template>
+    <template th:each="team : ${teams}" th:data-assignees-team="${team.id}">
+        <option th:each="member : ${team.members}" th:value="${member.id}" th:text="${member.fullName}"></option>
+    </template>
+    <script>
+        function setTaskAssignees(select, teamId, artistId) {
+            const options = document.querySelector(`template[data-assignees-team="${teamId || ''}"]`);
+            select.options.length = 1;
+            if (options) {
+                select.append(options.content.cloneNode(true));
+            }
+            select.value = artistId || '';
+            if (select.selectedIndex < 0) select.selectedIndex = 0;
+        }
+    </script>
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
@@ -38,10 +55,6 @@
                         <label class="form-label">Исполнитель</label>
                         <select name="artistId" id="editTaskArtist" class="form-select">
                             <option value="">Не назначен</option>
-                            <option th:each="user : ${users}"
-                                    th:value="${user.id}"
-                                    th:text="${(user.firstName ?: '') + ' ' + (user.lastName ?: '')}">
-                            </option>
                         </select>
                     </div>
 

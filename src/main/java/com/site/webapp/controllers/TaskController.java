@@ -277,6 +277,7 @@ public class TaskController extends LoggingController{
         model.addAttribute("currentSort",sort);
         model.addAttribute("search",search);
         model.addAttribute("users", allUsers);
+        model.addAttribute("teams", teamService.getUserTeams(currentUser.getId()));
         return "user_tasks";
 
     }

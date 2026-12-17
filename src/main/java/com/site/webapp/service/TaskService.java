@@ -93,12 +93,12 @@ public class TaskService {
                             String comment, Long teamId, CustomUserDetails userDetails) {
         if (teamId != null) {
             taskAccessService.requireTeamMember(teamId, userDetails);
-            validateTeamAssignee(teamId, artistId);
         }
         if (deadline != null && deadline.isBefore(LocalDateTime.now())) {
             throw new InvalidTaskDeadlineException();
         }
 
+        validateAssignee(teamId, artistId);
         Task newTask = Task.builder(title, priority, userDetails.getId())
                 .status(Task.TaskStatus.NEW)
                 .teamId(teamId)
@@ -166,13 +166,15 @@ public class TaskService {
         Task task = taskRepository.findById(updatedTask.getId()).orElseThrow(() -> new TaskNotFoundException(updatedTask.getId()));
 
         taskAccessService.requireEdit(task, userDetails);
-        validateTeamAssignee(task.getTeamId(), updatedTask.getArtistId());
 
         if (updatedTask.getVersion() != null && !updatedTask.getVersion().equals(task.getVersion())) {
             throw new ObjectOptimisticLockingFailureException(Task.class, task.getId());
         }
 
         Long oldArtistId = task.getArtistId();
+        if (task.getTeamId() != null || !Objects.equals(oldArtistId, updatedTask.getArtistId())) {
+            validateAssignee(task.getTeamId(), updatedTask.getArtistId());
+        }
         LocalDateTime oldDeadline = task.getDeadline();
         Task.Priority oldPriority = task.getPriority();
         Task.TaskStatus oldStatus = task.getStatus();
@@ -318,8 +320,14 @@ public class TaskService {
                 "Задача '" + task.getTitle() + "' удалена безвозвратно");
     }
 
-    private void validateTeamAssignee(Long teamId, Long artistId) {
-        if (teamId != null && artistId != null && !taskAccessService.isTeamMember(teamId, artistId)) {
+    private void validateAssignee(Long teamId, Long artistId) {
+        if (artistId == null) {
+            return;
+        }
+        if (teamId == null && !userRepository.existsById(artistId)) {
+            throw new BusinessRuleViolationException("Исполнитель не найден или удалён");
+        }
+        if (teamId != null && !taskAccessService.isTeamMember(teamId, artistId)) {
             throw new BusinessRuleViolationException("Исполнитель должен быть участником команды задачи");
         }
     }
